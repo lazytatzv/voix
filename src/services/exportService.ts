@@ -87,6 +87,9 @@ interface StreamExportPayload {
   start_time: number;
   crf: number;
   preset: string;
+  /** `auto` / `vaapi` / `nvenc` / `cpu` — resolved on the Rust side with a
+   * capability probe and a libx264 fallback. */
+  hardware_acceleration: string;
   background_volume: number;
   video_offset: number;
   video_speed: number;
@@ -416,6 +419,7 @@ export async function executeExportVideo(options: ExecuteExportOptions): Promise
       start_time: exportStart,
       crf: settings.crf,
       preset: settings.preset,
+      hardware_acceleration: settings.hardwareAcceleration || 'auto',
       background_volume: videoMuted || videoHidden
         ? 0
         : options.backgroundVolume ?? project.timeline.videoVolume ?? 1,

@@ -939,7 +939,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ))}
                       </div>
                       <p className="text-[10px] text-[#6f7276] font-mono mt-1">
-                        The current frame-compositor pipeline always encodes with x264/VP9 for deterministic output.
+                        Auto probes NVENC/VA-API and falls back to x264 when unavailable. WebM always uses software VP9.
                       </p>
                     </div>
 

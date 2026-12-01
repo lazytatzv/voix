@@ -3,9 +3,11 @@ mod git_service;
 mod code_generator;
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 
 /// Holds the loopback streaming server for the lifetime of the app. `None`
 /// means it could not bind; the frontend then falls back to the asset URL
@@ -977,6 +979,9 @@ pub struct ExportJobPayload {
     pub start_time: f64,
     pub crf: u32,
     pub preset: String,
+    /// `auto`, `vaapi`, `nvenc`, or `cpu` — video encoder selection.
+    #[serde(default)]
+    pub hardware_acceleration: String,
     pub background_volume: f64,
     /// Seconds into the source video used at timeline position 0.
     #[serde(default)]
@@ -1200,9 +1205,121 @@ fn atempo_chain(speed: f64) -> String {
     parts.join(",")
 }
 
+/// Video encoders available to the export pipeline. WebM output always stays
+/// on the software VP9 encoder because hardware VP9 support is inconsistent
+/// across drivers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum VideoEncoder {
+    Cpu,
+    Vaapi,
+    Nvenc,
+}
+
+impl VideoEncoder {
+    fn label(self) -> &'static str {
+        match self {
+            VideoEncoder::Cpu => "CPU",
+            VideoEncoder::Vaapi => "VA-API",
+            VideoEncoder::Nvenc => "NVENC",
+        }
+    }
+}
+
+/// Test-encode a tiny clip with the given hardware encoder so an export never
+/// dies half-way because the driver or the FFmpeg build lacks support. The
+/// result is cached for the app lifetime.
+fn hw_encoder_supported(kind: &str) -> bool {
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some(supported) = map.get(kind) {
+            return *supported;
+        }
+    }
+    let supported = || -> bool {
+        let mut probe = Command::new("ffmpeg");
+        probe.args(["-hide_banner", "-v", "error", "-nostdin"]);
+        match kind {
+            "vaapi" => {
+                probe.args(["-vaapi_device", "/dev/dri/renderD128"]);
+                probe.args(["-f", "lavfi", "-i", "testsrc2=s=256x256:d=0.2:r=30"]);
+                probe.args(["-vf", "format=nv12,hwupload"]);
+                probe.args(["-c:v", "h264_vaapi", "-qp", "22", "-frames:v", "5"]);
+            }
+            "nvenc" => {
+                probe.args(["-f", "lavfi", "-i", "testsrc2=s=256x256:d=0.2:r=30"]);
+                probe.args([
+                    "-c:v",
+                    "h264_nvenc",
+                    "-preset",
+                    "p4",
+                    "-rc",
+                    "vbr",
+                    "-cq",
+                    "23",
+                    "-b:v",
+                    "0",
+                    "-frames:v",
+                    "5",
+                ]);
+            }
+            _ => return false,
+        }
+        probe.args(["-f", "null", "-"]);
+        probe
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    }();
+    if let Ok(mut map) = cache.lock() {
+        map.insert(kind.to_string(), supported);
+    }
+    supported
+}
+
+/// Pick the best available GPU encoder, honouring the user's setting.
+/// Anything unavailable falls back to libx264.
+fn resolve_video_encoder(mode: &str) -> VideoEncoder {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "cpu" => VideoEncoder::Cpu,
+        "vaapi" => {
+            if hw_encoder_supported("vaapi") {
+                VideoEncoder::Vaapi
+            } else {
+                VideoEncoder::Cpu
+            }
+        }
+        "nvenc" => {
+            if hw_encoder_supported("nvenc") {
+                VideoEncoder::Nvenc
+            } else {
+                VideoEncoder::Cpu
+            }
+        }
+        // `auto` (and anything unknown): NVENC when the NVIDIA driver is up,
+        // else VA-API when a DRM render node exists, else CPU.
+        _ => {
+            let nvidia = Command::new("nvidia-smi")
+                .arg("-L")
+                .output()
+                .map(|out| out.status.success())
+                .unwrap_or(false);
+            if nvidia && hw_encoder_supported("nvenc") {
+                VideoEncoder::Nvenc
+            } else if std::path::Path::new("/dev/dri/renderD128").exists()
+                && hw_encoder_supported("vaapi")
+            {
+                VideoEncoder::Vaapi
+            } else {
+                VideoEncoder::Cpu
+            }
+        }
+    }
+}
+
 /// Build the FFmpeg invocation shared by the streaming export. Overlay frames
 /// are read from stdin as concatenated PNGs, so no frames ever touch the disk.
-fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String), String> {
+fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String, VideoEncoder), String> {
     let output_path = expand_tilde(&payload.output_path);
     if let Some(parent) = std::path::Path::new(&output_path).parent() {
         let _ = fs::create_dir_all(parent);
@@ -1219,6 +1336,11 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
         payload.preset.clone()
     } else {
         "medium".to_string()
+    };
+    let video_encoder = if is_webm {
+        VideoEncoder::Cpu
+    } else {
+        resolve_video_encoder(&payload.hardware_acceleration)
     };
 
     let mut cmd = Command::new("ffmpeg");
@@ -1341,9 +1463,15 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
         chain = fit_chain,
         d = duration
     ));
-    filter.push_str(
-        "[1:v]format=rgba[ovl];[bgv][ovl]overlay=0:0:format=auto:shortest=0[v];",
-    );
+    // VAAPI encoders require frames uploaded to GPU memory first.
+    let overlay_tail = if video_encoder == VideoEncoder::Vaapi {
+        ",format=nv12,hwupload"
+    } else {
+        ""
+    };
+    filter.push_str(&format!(
+        "[1:v]format=rgba[ovl];[bgv][ovl]overlay=0:0:format=auto:shortest=0{overlay_tail}[v];"
+    ));
 
     let mut amix_labels: Vec<String> = Vec::new();
     if has_bg_audio && payload.background_volume > 0.001 {
@@ -1432,10 +1560,32 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
             cmd.arg("-b:a").arg("160k");
         }
     } else {
-        cmd.arg("-c:v").arg("libx264");
-        cmd.arg("-preset").arg(&preset);
-        cmd.arg("-crf").arg(crf.to_string());
-        cmd.arg("-pix_fmt").arg("yuv420p");
+        match video_encoder {
+            VideoEncoder::Vaapi => {
+                cmd.arg("-vaapi_device").arg("/dev/dri/renderD128");
+                cmd.arg("-c:v").arg("h264_vaapi");
+                // VAAPI has no CRF; approximate the CRF quality with constant QP.
+                let qp = (crf + 2).clamp(18, 34);
+                cmd.arg("-qp").arg(qp.to_string());
+            }
+            VideoEncoder::Nvenc => {
+                cmd.arg("-c:v").arg("h264_nvenc");
+                cmd.arg("-preset").arg("p4");
+                cmd.arg("-rc").arg("vbr");
+                cmd.arg("-cq").arg(crf.to_string());
+                cmd.arg("-b:v").arg("0");
+            }
+            VideoEncoder::Cpu => {
+                cmd.arg("-c:v").arg("libx264");
+                cmd.arg("-preset").arg(&preset);
+                cmd.arg("-crf").arg(crf.to_string());
+            }
+        }
+        // VAAPI frames are already in GPU memory (nv12), so the software
+        // pixel format must not be forced.
+        if video_encoder != VideoEncoder::Vaapi {
+            cmd.arg("-pix_fmt").arg("yuv420p");
+        }
         if output_path.to_lowercase().ends_with(".mp4") {
             cmd.arg("-movflags").arg("+faststart");
         }
@@ -1448,7 +1598,7 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
     cmd.arg("-nostats");
     cmd.arg(&output_path);
 
-    Ok((cmd, output_path))
+    Ok((cmd, output_path, video_encoder))
 }
 
 #[tauri::command]
@@ -1462,7 +1612,7 @@ fn begin_stream_export(
 
     state.cancelled.store(false, Ordering::SeqCst);
 
-    let (mut cmd, _output_path) = prepare_export_command(&payload)?;
+    let (mut cmd, _output_path, video_encoder) = prepare_export_command(&payload)?;
     let duration = payload.duration.max(0.1);
 
     let mut child = cmd
@@ -1507,7 +1657,11 @@ fn begin_stream_export(
                             ExportProgress {
                                 phase: "encoding".to_string(),
                                 percent,
-                                message: format!("Encoding... {:.0}%", percent),
+                                message: format!(
+                                    "Encoding ({})... {:.0}%",
+                                    video_encoder.label(),
+                                    percent
+                                ),
                             },
                         );
                     }
