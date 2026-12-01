@@ -1,7 +1,7 @@
 import { BackgroundMotion, Character, ImageItem, ShapeItem, SubtitleStyle, TextItem, TimelineItem, TrackState, VoiceItem } from '../types';
 import { getCachedImage, getImageContentBounds } from './imageCache';
 import { computeItemMotion } from './itemMotion';
-import { resolveItemTransform } from './keyframes';
+import { resolveItemTransform, sampleKeyframes } from './keyframes';
 import { buildCanvasFilter } from './itemEffects';
 import { canvasBlendMode } from './blendModes';
 import { getSubtitleDisplayText, parsePronunciationTokens, PronunciationToken } from '../utils/pronunciation';
@@ -209,15 +209,15 @@ function drawVerticalStyledText(
     /** Global character index used by reveal/hide animation. */
     index: number;
     reading?: string;
+    /** Inline highlight color from [色]...[/色] / **...** markup. */
+    highlightColor?: string;
   }
 
   const glyphs: Glyph[] = [];
   columns.forEach((line, columnIndex) => {
     const columnX = firstX + columnIndex * columnGap;
-    const tokens =
-      rubyMode === 'above' || rubyMode === 'inline'
-        ? parsePronunciationTokens(line)
-        : [{ text: line }];
+    // Always tokenize so inline highlight colors survive even with ruby hidden.
+    const tokens = parsePronunciationTokens(line);
     let row = 0;
     tokens.forEach((token) => {
       Array.from(token.text).forEach((char, charIndex) => {
@@ -227,6 +227,7 @@ function drawVerticalStyledText(
           x: columnX,
           index: glyphs.length,
           reading: charIndex === 0 ? token.reading : undefined,
+          highlightColor: token.highlightColor,
         });
         row += 1;
       });
@@ -301,7 +302,7 @@ function drawVerticalStyledText(
         ctx.strokeStyle = style.strokeColor || 'transparent';
         if (ctx.lineWidth > 0) ctx.strokeText(glyph.char, glyph.x, y);
       } else {
-        ctx.fillStyle = style.textColor || '#ffffff';
+        ctx.fillStyle = glyph.highlightColor || style.textColor || '#ffffff';
         ctx.fillText(glyph.char, glyph.x, y);
         if (style.underline || style.strikethrough) {
           const thickness = Math.max(1, fontSize * 0.055);
@@ -401,10 +402,9 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
   const totalHeight = (lines.length - 1) * lineHeight;
   const blockTop = centerY - totalHeight / 2;
 
+  // Always tokenize (even with ruby hidden) so inline highlight colors apply.
   const lineTokens: PronunciationToken[][] = lines.map((lineText) =>
-    rubyMode === 'above' || rubyMode === 'inline'
-      ? parsePronunciationTokens(lineText)
-      : [{ text: lineText }]
+    parsePronunciationTokens(lineText)
   );
   const totalRevealChars = lineTokens.reduce(
     (sum, tokens) =>
@@ -696,6 +696,8 @@ export interface CharacterLayout {
   imageWidth: number;
   imageHeight: number;
   flipped: boolean;
+  /** Degrees rotated around the bottom-center anchor (from voice keyframes). */
+  rotation: number;
 }
 
 interface CharacterSprite {
@@ -835,6 +837,7 @@ function computeCharacterLayout(
   let animOffsetX = 0;
   let animOffsetY = 0;
   let animScale = 1;
+  let kfRotation = 0;
   let alpha = 1;
   if (withAnimation && isSpeaking && isPlaying && charVoice) {
     const progress = time - charVoice.startTime;
@@ -850,6 +853,27 @@ function computeCharacterLayout(
     } else if (anim === 'fade' && progress < 0.3) {
       alpha = Math.max(0, progress / 0.3);
     }
+  }
+
+  // Voice keyframes drive the character as a screen-percent offset from its
+  // base position (scale is a multiplier, rotation in degrees). Unlike the
+  // built-in `anim` presets these run even while paused, so the preview
+  // matches the exported pose frame-for-frame.
+  if (charVoice?.keyframes?.length) {
+    const localTime = Math.max(
+      0,
+      Math.min(charVoice.duration, time - charVoice.startTime)
+    );
+    const kf = sampleKeyframes(
+      charVoice.keyframes,
+      localTime,
+      { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 }
+    );
+    animOffsetX += (kf.x / 100) * width;
+    animOffsetY += (kf.y / 100) * height;
+    animScale *= kf.scale;
+    kfRotation = kf.rotation;
+    alpha *= kf.opacity;
   }
 
   const baseScale = (charVoice?.scale ?? char.scale ?? 1) * animScale;
@@ -907,6 +931,7 @@ function computeCharacterLayout(
     imageHeight,
     flipped,
     alpha,
+    rotation: kfRotation,
   };
 }
 
@@ -933,6 +958,7 @@ export function getCharacterLayouts(options: OverlayRenderOptions): CharacterLay
       imageWidth: layout.imageWidth,
       imageHeight: layout.imageHeight,
       flipped: layout.flipped,
+      rotation: layout.rotation,
     };
   });
 }
@@ -969,6 +995,16 @@ function drawCharacters(
     if (Math.abs(activeRatio - baseRatio) > 0.01) {
       drawWidth = drawHeight * activeRatio;
       drawX = layout.imageX + (layout.imageWidth - drawWidth) / 2;
+    }
+
+    // Voice keyframe rotation pivots around the bottom-center of the sprite,
+    // so the tachie leans/swings like it is standing on the ground.
+    if (layout.rotation) {
+      const anchorX = drawX + drawWidth / 2;
+      const anchorY = drawY + drawHeight;
+      ctx.translate(anchorX, anchorY);
+      ctx.rotate((layout.rotation * Math.PI) / 180);
+      ctx.translate(-anchorX, -anchorY);
     }
 
     if (layout.flipped) {

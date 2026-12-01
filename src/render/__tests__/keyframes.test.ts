@@ -5,7 +5,7 @@ import {
   resolveItemTransform,
   sampleKeyframes,
 } from '../keyframes';
-import { ImageItem, ShapeItem, TextItem, TransformKeyframe } from '../../types';
+import { ImageItem, ShapeItem, TextItem, TransformKeyframe, VoiceItem } from '../../types';
 
 const base = { x: 50, y: 50, scale: 1, rotation: 0, opacity: 1 };
 
@@ -53,6 +53,36 @@ describe('keyframes', () => {
       key({ id: 'd', time: 1, opacity: 1 }),
     ];
     expect(sampleKeyframes(hold, 0.99, base).opacity).toBeCloseTo(0);
+  });
+
+  it('overshoots with spring-style easings and settles at the target', () => {
+    const keys = [
+      key({ id: 'a', time: 0, y: 0, easing: 'back' }),
+      key({ id: 'b', time: 1, y: 100 }),
+    ];
+
+    // Back overshoots past the target before settling.
+    const overshoot = sampleKeyframes(keys, 0.82, base).y;
+    expect(overshoot).toBeGreaterThan(100);
+    expect(sampleKeyframes(keys, 1, base).y).toBeCloseTo(100);
+
+    // Elastic oscillates on both sides of the target.
+    const elastic = [
+      key({ id: 'e', time: 0, y: 0, easing: 'elastic' }),
+      key({ id: 'f', time: 1, y: 100 }),
+    ];
+    expect(sampleKeyframes(elastic, 0.15, base).y).toBeGreaterThan(100);
+    expect(sampleKeyframes(elastic, 1, base).y).toBeCloseTo(100);
+
+    // Bounce approaches the target from below in decreasing bounces.
+    const bounce = [
+      key({ id: 'g', time: 0, y: 0, easing: 'bounce' }),
+      key({ id: 'h', time: 1, y: 100 }),
+    ];
+    const mid = sampleKeyframes(bounce, 0.75, base).y;
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThanOrEqual(100.0001);
+    expect(sampleKeyframes(bounce, 1, base).y).toBeCloseTo(100);
   });
 
   it('clamps before the first and after the last key', () => {
@@ -128,6 +158,36 @@ describe('keyframes', () => {
       rotation: 15,
       opacity: 0.5,
     });
+  });
+
+  it('resolves voice item keys as offsets from the character base', () => {
+    const voice = {
+      id: 'v',
+      type: 'voice',
+      layer: 2,
+      startTime: 3,
+      duration: 2,
+      name: 'v',
+      characterId: 'reimu',
+      text: 'テスト',
+      keyframes: [
+        key({ id: 'k', time: 0, y: -5 }),
+        key({ id: 'k2', time: 1, y: 0, scale: 1.2 }),
+      ],
+    } as unknown as VoiceItem;
+    expect(getItemBaseTransform(voice)).toMatchObject({
+      x: 0,
+      y: 0,
+      scale: 1,
+      rotation: 0,
+      opacity: 1,
+    });
+    const mid = resolveItemTransform(voice, 3.5);
+    expect(mid.y).toBeCloseTo(-2.5);
+    expect(mid.scale).toBeCloseTo(1.1);
+    const end = resolveItemTransform(voice, 5);
+    expect(end.y).toBeCloseTo(0);
+    expect(end.scale).toBeCloseTo(1.2);
   });
 
   it('normalizes YAML input defensively', () => {

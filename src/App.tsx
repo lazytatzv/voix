@@ -2121,9 +2121,9 @@ export function App() {
     const item = projectRef.current.items.find((entry) => entry.id === id);
     if (
       !item ||
-      (item.type !== 'text' && item.type !== 'image' && item.type !== 'shape')
+      (item.type !== 'text' && item.type !== 'image' && item.type !== 'shape' && item.type !== 'voice')
     ) {
-      setToast('Keyframes are available for text, image and shape items.');
+      setToast('Keyframes are available for text, image, shape and voice items.');
       return;
     }
     const local = currentTimeRef.current - item.startTime;

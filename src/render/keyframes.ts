@@ -4,6 +4,7 @@ import {
   ShapeItem,
   TextItem,
   TransformKeyframe,
+  VoiceItem,
 } from '../types';
 
 export interface ItemTransform {
@@ -15,13 +16,24 @@ export interface ItemTransform {
   opacity: number;
 }
 
-const EASINGS: KeyframeEasing[] = ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold'];
+const EASINGS: KeyframeEasing[] = [
+  'linear',
+  'ease-in',
+  'ease-out',
+  'ease-in-out',
+  'hold',
+  'back',
+  'bounce',
+  'elastic',
+];
 
 export function isKeyframeEasing(value: unknown): value is KeyframeEasing {
   return typeof value === 'string' && EASINGS.includes(value as KeyframeEasing);
 }
 
-export function getItemBaseTransform(item: TextItem | ImageItem | ShapeItem): ItemTransform {
+export function getItemBaseTransform(
+  item: TextItem | ImageItem | ShapeItem | VoiceItem
+): ItemTransform {
   if (item.type === 'text') {
     return {
       x: Number.isFinite(item.xPercent) ? (item.xPercent as number) : 50,
@@ -30,6 +42,11 @@ export function getItemBaseTransform(item: TextItem | ImageItem | ShapeItem): It
       rotation: Number.isFinite(item.rotation) ? (item.rotation as number) : 0,
       opacity: Number.isFinite(item.opacity) ? (item.opacity as number) : 1,
     };
+  }
+  if (item.type === 'voice') {
+    // Voice keys drive the speaking character as an offset from its base
+    // position: x/y are screen-percent offsets, scale a multiplier.
+    return { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
   }
   return {
     x: Number.isFinite(item.x) ? item.x : 0,
@@ -51,6 +68,28 @@ function ease(progress: number, easing: KeyframeEasing): number {
       return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
     case 'hold':
       return 0;
+    case 'back': {
+      // CSS easeOutBack: overshoot ~10% then settle.
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+    case 'bounce': {
+      // CSS easeOutBounce: descending bounces onto the target.
+      const n1 = 7.5625;
+      const d1 = 2.75;
+      let b = t;
+      if (b < 1 / d1) return n1 * b * b;
+      if (b < 2 / d1) return n1 * (b -= 1.5 / d1) * b + 0.75;
+      if (b < 2.5 / d1) return n1 * (b -= 2.25 / d1) * b + 0.9375;
+      return n1 * (b -= 2.625 / d1) * b + 0.984375;
+    }
+    case 'elastic': {
+      // CSS easeOutElastic: damped spring oscillation.
+      if (t === 0 || t === 1) return t;
+      const c4 = (2 * Math.PI) / 3;
+      return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+    }
     case 'linear':
     default:
       return t;
@@ -128,9 +167,9 @@ export function sampleKeyframes(
   return last.value;
 }
 
-/** Resolve the base plus animated transform for text, image and shape items. */
+/** Resolve the base plus animated transform for text, image, shape and voice items. */
 export function resolveItemTransform(
-  item: TextItem | ImageItem | ShapeItem,
+  item: TextItem | ImageItem | ShapeItem | VoiceItem,
   time: number
 ): ItemTransform {
   const localTime = Math.max(0, Math.min(item.duration, time - item.startTime));
@@ -157,7 +196,7 @@ export interface SnapshotKeyframeResult {
  * produce identical keys.
  */
 export function addSnapshotKeyframe(
-  item: TextItem | ImageItem | ShapeItem,
+  item: TextItem | ImageItem | ShapeItem | VoiceItem,
   absoluteTime: number
 ): SnapshotKeyframeResult {
   const localTime = Math.max(0, Math.min(item.duration, absoluteTime - item.startTime));

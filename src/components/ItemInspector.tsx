@@ -267,6 +267,9 @@ const EASING_OPTIONS: Array<{ value: KeyframeEasing; label: string }> = [
   { value: 'ease-in', label: 'Ease in' },
   { value: 'ease-out', label: 'Ease out' },
   { value: 'ease-in-out', label: 'Ease in-out' },
+  { value: 'back', label: 'Back (overshoot)' },
+  { value: 'bounce', label: 'Bounce' },
+  { value: 'elastic', label: 'Elastic (spring)' },
   { value: 'hold', label: 'Hold' },
 ];
 
@@ -275,7 +278,7 @@ const EASING_OPTIONS: Array<{ value: KeyframeEasing; label: string }> = [
  * the sampler fills the rest from the previous key or the item's base values.
  */
 const KeyframeSection: React.FC<{
-  item: TextItem | ImageItem | ShapeItem;
+  item: TextItem | ImageItem | ShapeItem | VoiceItem;
   currentTime: number;
   onUpdate: (id: string, updates: Partial<TimelineItem>) => void;
   onSeek: (time: number) => void;
@@ -286,7 +289,7 @@ const KeyframeSection: React.FC<{
   const base = getItemBaseTransform(item);
   const selected = keys.find((key) => key.id === selectedKeyId) ?? null;
   const resolved = selected ? sampleKeyframes(keys, selected.time, base) : base;
-  const unit = item.type === 'text' ? '%' : 'px';
+  const unit = item.type === 'text' ? '%' : item.type === 'voice' ? '% off' : 'px';
   const duration = Math.max(0.05, item.duration);
 
   const commit = (next: TransformKeyframe[]) => {
@@ -1670,9 +1673,9 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
             );
           })()}
 
-          {(item.type === 'text' || item.type === 'image' || item.type === 'shape') && (
+          {(item.type === 'text' || item.type === 'image' || item.type === 'shape' || item.type === 'voice') && (
             <KeyframeSection
-              item={item as TextItem | ImageItem | ShapeItem}
+              item={item as TextItem | ImageItem | ShapeItem | VoiceItem}
               currentTime={currentTime}
               onUpdate={onUpdate}
               onSeek={onSeek}

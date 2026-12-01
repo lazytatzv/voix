@@ -72,7 +72,18 @@ export interface BaseTimelineItem {
   keyframes?: TransformKeyframe[];
 }
 
-export type KeyframeEasing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'hold';
+export type KeyframeEasing =
+  | 'linear'
+  | 'ease-in'
+  | 'ease-out'
+  | 'ease-in-out'
+  | 'hold'
+  /** Overshoot past the target, then settle back (YMM4-style springy pop). */
+  | 'back'
+  /** Descending bounces, like a dropped ball settling on the target. */
+  | 'bounce'
+  /** Damped spring oscillation around the target. */
+  | 'elastic';
 
 /** Per-character reveal order for text items. */
 export type TextRevealDirection = 'from-first' | 'from-last';
@@ -102,7 +113,9 @@ export interface ItemEffects {
 
 /**
  * A YMM4-style animation key. `time` is relative to the item start. Text
- * items use x/y as canvas percentages; image items use project pixels.
+ * items use x/y as canvas percentages; image items use project pixels;
+ * voice items apply their keys to the speaking character as a screen-percent
+ * offset from its base position (scale is a multiplier, opacity absolute).
  * Omitted properties inherit the item's base value.
  */
 export interface TransformKeyframe {
