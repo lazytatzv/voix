@@ -112,6 +112,15 @@ export interface ItemEffects {
 }
 
 /**
+ * A mid-speech expression change. `time` is relative to the voice item start
+ * and `expression` is a key into the character's avatar.expressions map.
+ */
+export interface ExpressionKeyframe {
+  time: number;
+  expression: string;
+}
+
+/**
  * A YMM4-style animation key. `time` is relative to the item start. Text
  * items use x/y as canvas percentages; image items use project pixels;
  * voice items apply their keys to the speaking character as a screen-percent
@@ -230,6 +239,12 @@ export interface VoiceItem extends BaseTimelineItem {
   /** Text shown in the subtitle. Falls back to text. */
   subtitleText?: string;
   expression?: string;
+  /**
+   * Mid-speech expression changes. Times are relative to the item start;
+   * the last key at or before the current time wins, falling back to
+   * `expression` before the first key. Lets a character react "at this word".
+   */
+  expressionTimeline?: ExpressionKeyframe[];
   audioBlobUrl?: string;
   audioBlob?: Blob;
   /** Stable key of the WAV cached at ~/.cache/voix/audio. */
@@ -394,6 +409,15 @@ export interface TimelineSettings {
   videoMotionAmount?: number;
   /** BGM ducking under voice lines. */
   ducking?: DuckingSettings;
+  /** Broadcast-style loudness normalization applied to the final mix on export. */
+  loudness?: LoudnessSettings;
+}
+
+/** EBU R128-style loudness target for the exported mix. */
+export interface LoudnessSettings {
+  enabled: boolean;
+  /** Integrated loudness target in LUFS. -14 suits YouTube, -16 podcasts. */
+  target: number;
 }
 
 /** A named cue point on the timeline. */

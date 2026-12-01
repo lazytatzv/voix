@@ -21,6 +21,8 @@ export interface ScriptLinePrompt {
   text: string;
   subtitleText?: string; // 画面字幕用（英単語は本来の英語スペル、textは音声合成エンジン用のカタカナ読み）
   expression?: string;
+  /** Mid-speech expression changes from {{expr@t}} tags (seconds from line start). */
+  expressionTimeline?: { time: number; expression: string }[];
   pauseAfter?: number; // 秒単位の間・ポーズ時間（タメ、ツッコミの余韻、テンポ演出）
   se?: string;
   seOffset?: number; // SEタイミング（秒）。0=発話冒頭、マイナス=発話直前、プラス=セリフ中盤〜オチ

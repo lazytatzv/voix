@@ -8,6 +8,7 @@ import { getSubtitleDisplayText, parsePronunciationTokens, PronunciationToken } 
 import { computeTextRevealRange, textRevealCharacterCount } from '../utils/textReveal';
 import type { TextRevealTiming } from '../utils/textReveal';
 import { isTrackVisible } from '../utils/tracks';
+import { resolveExpressionAt } from '../utils/expressionTimeline';
 import { resolveBackgroundMotion } from '../utils/backgroundMotion';
 import { planVisualLayers, VisualLayerItem } from './visualLayers';
 
@@ -782,7 +783,9 @@ function resolveCharacterSprites(
       .filter((v) => v.characterId === char.id && time >= v.startTime && time < v.startTime + v.duration)
       .sort((a, b) => b.startTime - a.startTime)[0];
     const isSpeaking = Boolean(charVoice);
-    const expression = (isSpeaking && charVoice?.expression) || 'default';
+    // Mid-speech expression keys (expressionTimeline) override the base
+    // expression as time passes, so a character can react "at this word".
+    const expression = isSpeaking ? resolveExpressionAt(charVoice, time) : 'default';
     const exprImg = expression !== 'default' ? getCachedImage(char.avatar.expressions?.[expression]) : null;
     const speakingImg = getCachedImage(char.avatar.speaking);
     const idleImg = getCachedImage(char.avatar.idle);

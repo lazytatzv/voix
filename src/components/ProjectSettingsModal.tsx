@@ -238,6 +238,14 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
     }));
   };
 
+  const loudness = timeline.loudness ?? { enabled: false, target: -16 };
+  const patchLoudness = (updates: Partial<NonNullable<VoixProject['timeline']['loudness']>>) => {
+    setTimeline((prev) => ({
+      ...prev,
+      loudness: { enabled: false, target: -16, ...(prev.loudness ?? {}), ...updates },
+    }));
+  };
+
   if (!isOpen) return null;
 
   const setResolution = (index: number) => {
@@ -270,6 +278,10 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
         level: Math.max(0, Math.min(1, Number(timeline.ducking?.level ?? DEFAULT_DUCKING.level))),
         attack: Math.max(0, Math.min(5, Number(timeline.ducking?.attack ?? DEFAULT_DUCKING.attack))),
         release: Math.max(0, Math.min(5, Number(timeline.ducking?.release ?? DEFAULT_DUCKING.release))),
+      },
+      loudness: {
+        enabled: Boolean(timeline.loudness?.enabled ?? false),
+        target: Math.max(-40, Math.min(-8, Number(timeline.loudness?.target ?? -16))),
       },
     } as VoixProject['timeline'];
     const scaleX = width / project.timeline.width;
@@ -742,6 +754,47 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
                   className={inputClass}
                 />
               </label>
+            </div>
+          </section>
+
+          <section className="border-t border-[#242629] pt-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-wider text-[#8e918f] flex items-center gap-1">
+                  <Volume2 className="w-3 h-3" /> Loudness normalization
+                </div>
+                <p className="text-[10px] text-[#6f7276] font-mono mt-0.5">
+                  Normalize the final mix to a broadcast loudness target (EBU R128).
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-[11px] font-mono text-[#c4c7c5] cursor-pointer flex-shrink-0">
+                <input
+                  type="checkbox"
+                  checked={loudness.enabled}
+                  onChange={(e) => patchLoudness({ enabled: e.target.checked })}
+                  className="accent-[#3b82f6]"
+                />
+                Enabled
+              </label>
+            </div>
+            <div className={`grid grid-cols-2 gap-3 ${loudness.enabled ? '' : 'opacity-45'}`}>
+              <label className="space-y-1">
+                <span className="text-[10px] font-mono text-[#8e918f]">Target (LUFS)</span>
+                <select
+                  value={loudness.target}
+                  disabled={!loudness.enabled}
+                  onChange={(e) => patchLoudness({ target: Number(e.target.value) })}
+                  className={inputClass}
+                >
+                  <option value={-14}>-14 — YouTube / streaming</option>
+                  <option value={-16}>-16 — Podcast / narration</option>
+                  <option value={-19}>-19 — Broadcast (ATSC)</option>
+                  <option value={-23}>-23 — Broadcast (EBU)</option>
+                </select>
+              </label>
+              <div className="text-[10px] font-mono text-[#6f7276] self-end pb-1.5">
+                Keeps volume consistent across videos so viewers never reach for the volume knob.
+              </div>
             </div>
           </section>
 

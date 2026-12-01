@@ -9,10 +9,13 @@ import {
   User,
   FlipHorizontal,
   Crop,
+  Camera,
   Loader2,
   RefreshCw,
   AlertTriangle,
 } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { AudioItem, BackgroundMotion, Character, DuckingSettings, TimelineItem, TrackState } from '../types';
 import { CharacterLayout, drawOverlayFrame, getCharacterLayouts } from '../render/overlayRenderer';
 import { computeItemMotion } from '../render/itemMotion';
@@ -21,6 +24,7 @@ import { loadImage, collectCharacterImageSources } from '../render/imageCache';
 import { mediaUrlFor } from '../utils/mediaUrl';
 import { appLog } from '../utils/appLog';
 import { MediaInfo } from '../services/mediaProbe';
+import { isTauriRuntime } from '../services/audioCache';
 import { collectVoiceIntervals, DEFAULT_DUCKING, duckingGainAt } from '../utils/audioDucking';
 import { isTrackMuted, isTrackVisible } from '../utils/tracks';
 
@@ -1041,6 +1045,60 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     setCharacterScaleDrag(null);
   };
 
+  /** Capture the current composed frame as a PNG thumbnail (no guides). */
+  const handleSaveFrame = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.setTransform(canvas.width / Math.max(1, width), 0, 0, canvas.height / Math.max(1, height), 0, 0);
+      drawOverlayFrame(ctx, {
+        width,
+        height,
+        time: currentTime,
+        characters: displayCharacters,
+        items: displayItems,
+        tracks,
+        isPlaying,
+        showCharacters: showAvatar,
+        showTerminal,
+        showSafeArea: false,
+        backgroundVideo: videoTrackHidden ? null : videoRef.current,
+        backgroundFit: videoFit,
+        backgroundMotion: videoMotion,
+        backgroundMotionAmount: videoMotionAmount,
+        duration,
+      });
+    }
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    renderFrameRef.current();
+    if (!blob) return;
+    try {
+      if (isTauriRuntime()) {
+        const picked = await saveDialog({
+          title: 'Save thumbnail to...',
+          defaultPath: '~/voix_thumbnail.png',
+          filters: [{ name: 'PNG image', extensions: ['png'] }],
+        });
+        if (!picked) return;
+        const buffer = await blob.arrayBuffer();
+        let binary = '';
+        const bytes = new Uint8Array(buffer);
+        for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+        await invoke('write_binary_file', { path: picked, dataBase64: btoa(binary) });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'voix_thumbnail.png';
+        anchor.click();
+        URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      appLog('thumbnail', `save failed: ${String(err)}`);
+    }
+  }, [displayCharacters, displayItems, currentTime, tracks, isPlaying, showAvatar, showTerminal, width, height, videoTrackHidden, videoFit, videoMotion, videoMotionAmount, duration]);
+
   const handleCanvasDoubleClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
     const hit = hitTestCharacter(event.clientX, event.clientY);
     if (hit) {
@@ -1512,6 +1570,14 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
             title="Toggle title-safe guide"
           >
             <Crop className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={handleSaveFrame}
+            className="p-1.5 rounded-sm bg-[#1a1b1e] hover:bg-[#222428] text-[#9ca3af] hover:text-white border border-[#2a2c30] transition"
+            title="Save the current frame as a PNG thumbnail"
+          >
+            <Camera className="w-3.5 h-3.5" />
           </button>
 
           <button

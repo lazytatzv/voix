@@ -982,6 +982,10 @@ pub struct ExportJobPayload {
     /// `auto`, `vaapi`, `nvenc`, or `cpu` — video encoder selection.
     #[serde(default)]
     pub hardware_acceleration: String,
+    /// Integrated loudness target in LUFS for the final mix (0 disables).
+    /// Typical: -14 (YouTube), -16 (podcast). Applied as single-pass loudnorm.
+    #[serde(default)]
+    pub loudness_target: f64,
     pub background_volume: f64,
     /// Seconds into the source video used at timeline position 0.
     #[serde(default)]
@@ -1532,10 +1536,20 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
 
     let has_audio = !amix_labels.is_empty();
     if has_audio {
+        // Optional broadcast-style loudness normalization (EBU R128 single-pass).
+        let loudness_stage = if payload.loudness_target.abs() > 0.001 {
+            format!(
+                ",loudnorm=I={:.1}:TP=-1.5:LRA=11",
+                payload.loudness_target
+            )
+        } else {
+            String::new()
+        };
         filter.push_str(&format!(
-            "{}amix=inputs={}:duration=longest:normalize=0,alimiter=limit=0.95,atrim=0:{}[outa]",
+            "{}amix=inputs={}:duration=longest:normalize=0{},alimiter=limit=0.95,atrim=0:{}[outa]",
             amix_labels.join(""),
             amix_labels.len(),
+            loudness_stage,
             duration
         ));
         cmd.arg("-filter_complex").arg(filter);

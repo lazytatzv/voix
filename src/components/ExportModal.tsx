@@ -20,6 +20,7 @@ import { executeExportVideo, ExportProgressEvent, cancelActiveExport } from '../
 import { AppSettings, DEFAULT_APP_SETTINGS, loadSettingsFromConfig } from '../services/configService';
 import { isTauriRuntime } from '../services/audioCache';
 import { buildSrt } from '../utils/srt';
+import { buildChapterList } from '../utils/chapters';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -74,6 +75,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [rangeEnd, setRangeEnd] = useState(0);
   const [subtitleMessage, setSubtitleMessage] = useState<string | null>(null);
   const [isExportingSubtitles, setIsExportingSubtitles] = useState(false);
+  const [chapterMessage, setChapterMessage] = useState<string | null>(null);
   const exportActiveRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -253,6 +255,56 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
   };
 
+  const chapterContent = useMemo(
+    () => buildChapterList(project.markers, duration),
+    [project.markers, duration]
+  );
+
+  const copyChapterList = async () => {
+    if (!chapterContent) {
+      setChapterMessage('No markers on the timeline. Add markers with the M key first.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(chapterContent);
+      setChapterMessage('Chapter list copied — paste it into the YouTube description.');
+    } catch (err) {
+      setChapterMessage(`Copy failed: ${String(err)}`);
+    }
+  };
+
+  const handleExportChapters = async () => {
+    if (!chapterContent) {
+      setChapterMessage('No markers on the timeline. Add markers with the M key first.');
+      return;
+    }
+    const baseName = (outputPath || 'voix_output.mp4').replace(/\.[\/\\]?[^./\\]*$/, '');
+    const suggestedPath = `${baseName || 'voix_output'}_chapters.txt`;
+    try {
+      if (isTauriRuntime()) {
+        const picked = await saveDialog({
+          title: 'Export chapter list to...',
+          defaultPath: suggestedPath,
+          filters: [{ name: 'Text', extensions: ['txt'] }],
+        });
+        if (!picked) return;
+        await invoke('write_text_file', { path: picked, content: chapterContent });
+        setChapterMessage(`Saved chapters: ${picked}`);
+      } else {
+        const blob = new Blob([chapterContent], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = suggestedPath.split(/[\\/]/).pop() || 'chapters.txt';
+        anchor.click();
+        URL.revokeObjectURL(url);
+        setChapterMessage('Chapter list downloaded.');
+      }
+    } catch (err) {
+      setChapterMessage(`Chapter export failed: ${String(err)}`);
+    }
+  };
+
   const handleExportSubtitles = async () => {
     const content = buildSrt(
       project.items,
@@ -427,6 +479,35 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </span>
               )}
             </div>
+            {project.markers && project.markers.length > 0 && (
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={copyChapterList}
+                  disabled={isExporting}
+                  className="px-2.5 py-1.5 text-xs bg-[#181a1d] hover:bg-[#24272b] border border-[#2a2c30] rounded-sm text-[#c4c7c5] flex items-center gap-1.5 disabled:opacity-40"
+                  title="Copy the YouTube chapter list built from timeline markers"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Copy chapters
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportChapters}
+                  disabled={isExporting}
+                  className="px-2.5 py-1.5 text-xs bg-[#181a1d] hover:bg-[#24272b] border border-[#2a2c30] rounded-sm text-[#c4c7c5] flex items-center gap-1.5 disabled:opacity-40"
+                  title="Save the chapter list as a .txt file"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Export chapters (.txt)
+                </button>
+                {chapterMessage && (
+                  <span className="text-[10px] font-mono text-[#8e918f] truncate" title={chapterMessage}>
+                    {chapterMessage}
+                  </span>
+                )}
+              </div>
+            )}
           </section>
 
           <div className="grid grid-cols-2 gap-3">

@@ -18,6 +18,17 @@ import {
   normalizeBackgroundMotionAmount,
 } from './backgroundMotion';
 import { normalizeKeyframes } from '../render/keyframes';
+import { normalizeExpressionTimeline } from './expressionTimeline';
+
+/** Normalize loudness settings defensively (invalid input falls back to -16 LUFS, off). */
+function normalizeLoudness(raw: unknown): { enabled: boolean; target: number } {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const target = Number(rec.target);
+  return {
+    enabled: Boolean(rec.enabled),
+    target: Number.isFinite(target) ? Math.max(-40, Math.min(-8, target)) : -16,
+  };
+}
 import { normalizeItemEffects } from '../render/itemEffects';
 import { normalizeBlendMode } from '../render/blendModes';
 
@@ -71,6 +82,7 @@ export function createEmptyProject(name = 'Untitled Project'): VoixProject {
       videoMotion: 'none',
       videoMotionAmount: DEFAULT_BACKGROUND_MOTION_AMOUNT,
       ducking: { ...DEFAULT_DUCKING },
+      loudness: { enabled: false, target: -16 },
     },
     characters: [],
     items: [],
@@ -302,6 +314,7 @@ function normalizeItem(raw: unknown, index: number): TimelineItem | null {
       phonemes: Array.isArray(rec.phonemes)
         ? (rec.phonemes as VoiceItem['phonemes'])
         : undefined,
+      expressionTimeline: normalizeExpressionTimeline(rec.expressionTimeline),
       terminal: rec.terminal ? (rec.terminal as VoiceItem['terminal']) : undefined,
       se: rec.se ? String(rec.se) : undefined,
       anim: rec.anim ? String(rec.anim) : undefined,
@@ -446,6 +459,7 @@ export function normalizeProject(raw: unknown, fallbackName = 'Untitled Project'
       videoMotion: normalizeBackgroundMotion(timeline.videoMotion),
       videoMotionAmount: normalizeBackgroundMotionAmount(timeline.videoMotionAmount),
       ducking: normalizeDucking(timeline.ducking),
+      loudness: normalizeLoudness(timeline.loudness),
     },
     characters: Array.isArray(root.characters)
       ? (root.characters

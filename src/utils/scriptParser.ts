@@ -1,5 +1,5 @@
 import YAML from 'yaml';
-import { Character, VoiceItem } from '../types';
+import { Character, ExpressionKeyframe, VoiceItem } from '../types';
 
 export interface ParsedScriptLine {
   speaker: string;
@@ -14,6 +14,8 @@ export interface ParsedScriptLine {
   anim?: string;
   flipH?: boolean;
   scale?: number;
+  /** Mid-speech expression changes parsed from {{expr}} / {{expr@1.2}} tags. */
+  expressionTimeline?: ExpressionKeyframe[];
   terminal?: {
     cmd: string;
     output?: string;
@@ -492,6 +494,31 @@ export function parseRawScript(rawText: string): ParsedScriptLine[] {
 }
 
 /**
+ * セリフ中のインライン表情タグ {{expr}} / {{expr@1.2}} を解析して
+ * expressionTimeline に変換する。タグはテキストから除去される。
+ * 例: "本当に{{shock@0.8}}そんなことが…" → 0.8秒目から shock に切替
+ */
+export function extractExpressionTags(text: string): {
+  text: string;
+  timeline?: ExpressionKeyframe[];
+} {
+  if (!text || !text.includes('{{')) return { text };
+  const timeline: ExpressionKeyframe[] = [];
+  const cleaned = text.replace(
+    /\{\{\s*([^\s{}@]+)\s*(?:@\s*([0-9]+(?:\.[0-9]+)?)\s*)?\}\}/g,
+    (_, expr: string, at?: string) => {
+      const time = at !== undefined ? Number(at) : 0;
+      if (!Number.isFinite(time) || time < 0) return '';
+      timeline.push({ time, expression: normalizeExpressionTag(expr) });
+      return '';
+    }
+  );
+  if (timeline.length === 0) return { text };
+  timeline.sort((a, b) => a.time - b.time);
+  return { text: cleaned, timeline };
+}
+
+/**
  * スクリプト文字列から台本セリフ行とYAML全体設定(config)の両方を解析
  */
 export function parseScriptWithConfig(rawText: string): {
@@ -501,6 +528,8 @@ export function parseScriptWithConfig(rawText: string): {
   const trimmed = rawText.trim();
   if (!trimmed) return { lines: [] };
 
+  let result: { lines: ParsedScriptLine[]; config?: ParsedYamlConfig };
+
   // 1. YAML パース試行
   try {
     const yamlData = YAML.parse(trimmed);
@@ -509,7 +538,9 @@ export function parseScriptWithConfig(rawText: string): {
       const config = (rec.config || rec.settings || rec.preferences) as ParsedYamlConfig | undefined;
       const lines = extractLinesFromYaml(yamlData);
       if (lines.length > 0 || config) {
-        return { lines, config };
+        result = { lines, config };
+        result.lines = result.lines.map(applyExpressionTags);
+        return result;
       }
     }
   } catch {
@@ -517,7 +548,16 @@ export function parseScriptWithConfig(rawText: string): {
   }
 
   // 2. フォールバックパーサー
-  return { lines: parseFallbackLines(trimmed) };
+  result = { lines: parseFallbackLines(trimmed) };
+  result.lines = result.lines.map(applyExpressionTags);
+  return result;
+}
+
+/** Apply inline {{expr@t}} tags of a parsed line to its expressionTimeline. */
+function applyExpressionTags(line: ParsedScriptLine): ParsedScriptLine {
+  const { text, timeline } = extractExpressionTags(line.text);
+  if (!timeline) return line;
+  return { ...line, text, expressionTimeline: timeline };
 }
 
 /**

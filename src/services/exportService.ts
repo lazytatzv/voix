@@ -90,6 +90,8 @@ interface StreamExportPayload {
   /** `auto` / `vaapi` / `nvenc` / `cpu` — resolved on the Rust side with a
    * capability probe and a libx264 fallback. */
   hardware_acceleration: string;
+  /** Integrated loudness target in LUFS for the final mix (0 disables). */
+  loudness_target: number;
   background_volume: number;
   video_offset: number;
   video_speed: number;
@@ -420,6 +422,9 @@ export async function executeExportVideo(options: ExecuteExportOptions): Promise
       crf: settings.crf,
       preset: settings.preset,
       hardware_acceleration: settings.hardwareAcceleration || 'auto',
+      loudness_target: project.timeline.loudness?.enabled
+        ? project.timeline.loudness.target || -16
+        : 0,
       background_volume: videoMuted || videoHidden
         ? 0
         : options.backgroundVolume ?? project.timeline.videoVolume ?? 1,

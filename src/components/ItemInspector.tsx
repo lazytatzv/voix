@@ -727,6 +727,92 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                       ))}
                     </select>
                   </Field>
+                  <Field label="Expression timeline">
+                    <div className="space-y-1.5">
+                      {(voice.expressionTimeline ?? []).length === 0 && (
+                        <p className="text-[10px] text-[#6f7276] font-mono leading-relaxed">
+                          Change the expression mid-sentence (e.g. react at a word).
+                          Keys inherit the Expression above until their time is reached.
+                        </p>
+                      )}
+                      {(voice.expressionTimeline ?? [])
+                        .slice()
+                        .sort((a, b) => a.time - b.time)
+                        .map((key) => (
+                          <div key={`${key.time}-${key.expression}`} className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              step={0.1}
+                              value={key.time}
+                              onChange={(e) => {
+                                const time = Math.max(0, Number(e.target.value) || 0);
+                                const next = (voice.expressionTimeline ?? [])
+                                  .map((entry) =>
+                                    entry === key ? { ...entry, time } : entry
+                                  )
+                                  .sort((a, b) => a.time - b.time);
+                                patch({ expressionTimeline: next } as Partial<TimelineItem>);
+                              }}
+                              className="w-16 bg-[#0d0e10] border border-[#2a2c30] rounded-sm px-1.5 py-0.5 text-[11px] text-[#e3e3e3] focus:outline-none focus:border-[#8ab4f8] font-mono"
+                              title="Seconds from the start of this line"
+                            />
+                            <select
+                              value={key.expression}
+                              onChange={(e) => {
+                                const next = (voice.expressionTimeline ?? []).map((entry) =>
+                                  entry === key ? { ...entry, expression: e.target.value } : entry
+                                );
+                                patch({ expressionTimeline: next } as Partial<TimelineItem>);
+                              }}
+                              className="flex-1 bg-[#0d0e10] border border-[#2a2c30] rounded-sm px-1 py-0.5 text-[11px] text-[#c4c7c5] focus:outline-none focus:border-[#8ab4f8]"
+                            >
+                              {getCharacterExpressionOptions(
+                                characters.find((c) => c.id === voice.characterId),
+                                key.expression
+                              ).map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = (voice.expressionTimeline ?? []).filter(
+                                  (entry) => entry !== key
+                                );
+                                patch({
+                                  expressionTimeline: next.length > 0 ? next : undefined,
+                                } as Partial<TimelineItem>);
+                              }}
+                              className="p-0.5 text-[#8e918f] hover:text-rose-300"
+                              title="Remove this expression change"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const localTime = Math.max(
+                            0,
+                            Math.min(voice.duration, currentTime - voice.startTime)
+                          );
+                          const next = [
+                            ...(voice.expressionTimeline ?? []),
+                            { time: Number(localTime.toFixed(2)), expression: 'default' },
+                          ].sort((a, b) => a.time - b.time);
+                          patch({ expressionTimeline: next } as Partial<TimelineItem>);
+                        }}
+                        className="text-[10px] px-2 py-1 bg-[#1a1c1f] hover:bg-[#242629] border border-[#2a2c30] rounded-sm text-[#c4c7c5] font-mono"
+                        title="Add an expression change at the playhead"
+                      >
+                        + At playhead
+                      </button>
+                    </div>
+                  </Field>
                   <Field label="Animation">
                     <select
                       value={voice.anim || 'none'}
