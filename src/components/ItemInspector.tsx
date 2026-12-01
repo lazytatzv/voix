@@ -43,6 +43,7 @@ import {
   sampleKeyframes,
 } from '../render/keyframes';
 import { normalizeItemEffects } from '../render/itemEffects';
+import { ItemPreset, deletePreset, listPresets, savePreset } from '../services/presetService';
 import { BLEND_MODES } from '../render/blendModes';
 import { SOUND_EFFECT_PRESETS, soundEffectManager } from '../utils/soundEffects';
 import { tuneVoiceWithAI, VOICE_TONE_PRESETS } from '../utils/voiceTonePresets';
@@ -62,6 +63,8 @@ interface ItemInspectorProps {
   onSeek: (time: number) => void;
   onSynthesize: (id: string) => void;
   onDuplicate: (id: string) => void;
+  /** Optional: copy this item as an editable YAML snippet (Ctrl+Shift+C). */
+  onCopyAsYaml?: (id: string) => void;
 }
 
 const labelClass = 'text-[10px] font-mono uppercase tracking-wider text-[#8e918f]';
@@ -272,6 +275,125 @@ const EASING_OPTIONS: Array<{ value: KeyframeEasing; label: string }> = [
   { value: 'elastic', label: 'Elastic (spring)' },
   { value: 'hold', label: 'Hold' },
 ];
+
+/**
+ * Save this item's reusable settings (style, motion, voice tuning...) under a
+ * name and re-apply them to other items of the same type. Presets live in
+ * ~/.config/voix/presets.yaml so they persist and can be hand-edited.
+ */
+const PresetSection: React.FC<{
+  item: TimelineItem;
+  onUpdate: (id: string, updates: Partial<TimelineItem>) => void;
+}> = ({ item, onUpdate }) => {
+  const [presets, setPresets] = useState<ItemPreset[]>([]);
+  const [selectedId, setSelectedId] = useState('');
+  const [newName, setNewName] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    listPresets()
+      .then((all) => {
+        if (!cancelled) setPresets(all.filter((p) => p.itemType === item.type));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [item.type]);
+
+  const matching = presets.filter((p) => p.itemType === item.type);
+
+  const handleApply = () => {
+    const preset = matching.find((p) => p.id === selectedId);
+    if (!preset) return;
+    onUpdate(item.id, { ...preset.data } as Partial<TimelineItem>);
+    setMessage(`Applied "${preset.name}"`);
+  };
+
+  const handleSave = async () => {
+    const next = await savePreset(newName || `${item.type} preset`, item);
+    setPresets(next.filter((p) => p.itemType === item.type));
+    setNewName('');
+    setMessage('Preset saved to ~/.config/voix/presets.yaml');
+  };
+
+  const handleDelete = async () => {
+    if (!selectedId) return;
+    const next = await deletePreset(selectedId);
+    setPresets(next.filter((p) => p.itemType === item.type));
+    setSelectedId('');
+    setMessage('Preset deleted');
+  };
+
+  return (
+    <section className="border-t border-[#242629] pt-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className={labelClass}>Preset</span>
+        {message && (
+          <span className="text-[10px] font-mono text-[#8ab4f8] truncate" title={message}>
+            {message}
+          </span>
+        )}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <select
+          value={selectedId}
+          onChange={(e) => {
+            setSelectedId(e.target.value);
+            setMessage(null);
+          }}
+          className={`${inputClass} flex-1`}
+          title="Reusable settings captured from another item of this type"
+        >
+          <option value="">{matching.length > 0 ? 'Choose a preset…' : 'No presets yet'}</option>
+          {matching.map((preset) => (
+            <option key={preset.id} value={preset.id}>
+              {preset.name}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={handleApply}
+          disabled={!selectedId}
+          className="px-2 py-1.5 text-[11px] bg-[#1a1c1f] hover:bg-[#242629] border border-[#2a2c30] rounded-sm text-[#c4c7c5] disabled:opacity-40 font-mono"
+          title="Apply the selected preset to this item"
+        >
+          Apply
+        </button>
+        <button
+          type="button"
+          onClick={handleDelete}
+          disabled={!selectedId}
+          className="p-1.5 text-[#8e918f] hover:text-rose-300 disabled:opacity-40"
+          title="Delete the selected preset"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <input
+          value={newName}
+          onChange={(e) => {
+            setNewName(e.target.value);
+            setMessage(null);
+          }}
+          placeholder="Save current settings as…"
+          className={`${inputClass} flex-1`}
+        />
+        <button
+          type="button"
+          onClick={handleSave}
+          className="px-2 py-1.5 text-[11px] bg-[#1a2b3d] hover:bg-[#24384f] border border-[#2a4a6a] rounded-sm text-[#c2e7ff] font-mono"
+          title="Capture this item's style/motion/tuning as a reusable preset"
+        >
+          Save
+        </button>
+      </div>
+    </section>
+  );
+};
 
 /**
  * YMM4-style transform keyframes. Keys store only the values the user edits;
@@ -518,6 +640,7 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
   onSeek,
   onSynthesize,
   onDuplicate,
+  onCopyAsYaml,
 }) => {
   const [terminalCmd, setTerminalCmd] = useState('');
   const [terminalOutput, setTerminalOutput] = useState('');
@@ -591,6 +714,11 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
               min={0.05}
               onChange={(value) => patch({ duration: Math.max(0.05, value) })}
             />
+          </section>
+
+          <PresetSection item={item} onUpdate={onUpdate} />
+
+          <section className="grid grid-cols-2 gap-3">
             <Field label="Layer (higher renders in front)" className="col-span-2">
               <div className="flex items-center gap-1.5">
                 <input
@@ -645,8 +773,17 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
               </label>
               <button
                 type="button"
+                onClick={() => onCopyAsYaml?.(item.id)}
+                disabled={!onCopyAsYaml}
+                className="ml-auto px-2 py-1 text-[11px] font-mono bg-[#181a1d] border border-[#2a2c30] rounded-sm text-[#c4c7c5] hover:text-white disabled:opacity-40"
+                title="Copy this item as an editable YAML snippet — paste into the timeline with Ctrl+Shift+V"
+              >
+                Copy as YAML
+              </button>
+              <button
+                type="button"
                 onClick={() => onDuplicate(item.id)}
-                className="ml-auto px-2 py-1 text-[11px] font-mono bg-[#181a1d] border border-[#2a2c30] rounded-sm text-[#c4c7c5] hover:text-white"
+                className="px-2 py-1 text-[11px] font-mono bg-[#181a1d] border border-[#2a2c30] rounded-sm text-[#c4c7c5] hover:text-white"
               >
                 Duplicate
               </button>
@@ -1647,6 +1784,44 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                     />
                   </div>
                 )}
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-[#8e918f] mr-auto">B-roll motion</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patch({
+                          keyframes: [
+                            { id: 'kb_start', time: 0, scale: 1, easing: 'linear' },
+                            { id: 'kb_end', time: Number(image.duration.toFixed(2)), scale: 1.12 },
+                          ],
+                        } as Partial<TimelineItem>)
+                      }
+                      className="px-2 py-1 text-[11px] font-mono bg-[#181a1d] hover:bg-[#242629] border border-[#2a2c30] rounded-sm text-[#c4c7c5]"
+                      title="Explainer-style Ken Burns: slowly zoom into the photo over the whole clip"
+                    >
+                      Zoom in
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patch({
+                          keyframes: [
+                            { id: 'kb_start', time: 0, scale: 1.12, easing: 'linear' },
+                            { id: 'kb_end', time: Number(image.duration.toFixed(2)), scale: 1 },
+                          ],
+                        } as Partial<TimelineItem>)
+                      }
+                      className="px-2 py-1 text-[11px] font-mono bg-[#181a1d] hover:bg-[#242629] border border-[#2a2c30] rounded-sm text-[#c4c7c5]"
+                      title="Explainer-style Ken Burns: slowly zoom out of the photo over the whole clip"
+                    >
+                      Zoom out
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-[#6f7276] font-mono">
+                    Documentary-style drift over the whole clip. Fine-tune the keys in Keyframes below.
+                  </p>
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <NumberField
                     label="X (px)"

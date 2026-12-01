@@ -1318,6 +1318,7 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
                       </label>
                       <p className="text-[10px] text-[#6f7276] mt-0.5 pl-5">
                         Only enable if speaking avatar is an open-mouth frame of the same pose (keep off for pose-based tachie).
+                        For per-vowel lip sync, set avatar.mouths (a/i/u/e/o sprites) in the project YAML — phoneme timings then drive the mouth.
                       </p>
                     </div>
                   </div>

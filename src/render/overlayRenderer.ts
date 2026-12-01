@@ -710,16 +710,17 @@ interface CharacterSprite {
 }
 
 /**
- * Decide whether the speaking mouth should be drawn open at a given offset.
+ * Vowel spoken at a given offset into a voice line, or null while the mouth
+ * is closed (silence, nasal consonants, the 50ms tail of each phoneme).
  * When VOICEVOX phoneme timings are available we follow the actual vowels;
- * otherwise fall back to the original rhythmic flap.
+ * otherwise fall back to the original rhythmic flap, reported as 'a'.
  */
-function isMouthOpenAt(voice: VoiceItem | undefined, localTime: number): boolean {
+function currentVowelAt(voice: VoiceItem | undefined, localTime: number): 'a' | 'i' | 'u' | 'e' | 'o' | null {
   const phonemes = voice?.phonemes;
   if (!phonemes || phonemes.length === 0) {
-    return Math.floor(localTime * 6.5) % 4 !== 0;
+    return Math.floor(localTime * 6.5) % 4 !== 0 ? 'a' : null;
   }
-  if (localTime < phonemes[0].time - 0.02) return false;
+  if (localTime < phonemes[0].time - 0.02) return null;
   let current = phonemes[0];
   let next = phonemes[1];
   for (let index = 0; index < phonemes.length; index += 1) {
@@ -731,9 +732,12 @@ function isMouthOpenAt(voice: VoiceItem | undefined, localTime: number): boolean
       break;
     }
   }
-  if (current.vowel === 'n' || current.vowel === 'N' || current.vowel === 'pau') return false;
-  if (next && next.time - localTime < 0.05) return false;
-  return true;
+  if (current.vowel === 'n' || current.vowel === 'N' || current.vowel === 'pau') return null;
+  if (next && next.time - localTime < 0.05) return null;
+  if (['a', 'i', 'u', 'e', 'o'].includes(current.vowel)) {
+    return current.vowel as 'a' | 'i' | 'u' | 'e' | 'o';
+  }
+  return 'a';
 }
 
 /**
@@ -802,13 +806,21 @@ function resolveCharacterSprites(
         (char.id === 'zundamon' || char.id === 'reimu' || char.id === 'marisa')
     );
 
+    // Vowel mouth sprites: when configured, talking follows the actual
+    // phoneme vowels (a/i/u/e/o) — no lipFlap flag or speaking pose needed.
+    const mouthSprites = char.avatar.mouths ?? {};
+    const hasMouthSprites = Object.values(mouthSprites).some(Boolean);
+
     let activeImg: HTMLImageElement | null = null;
     if (isSpeaking) {
       if (expression !== 'default' && exprImg) {
         activeImg = exprImg;
+      } else if (hasMouthSprites) {
+        const vowel = currentVowelAt(charVoice, time - (charVoice?.startTime ?? time));
+        activeImg = (vowel ? getCachedImage(mouthSprites[vowel]) : null) || baseIdle;
       } else if (speakingImg) {
         if (isPlaying && allowLipFlap) {
-          const isMouthOpen = isMouthOpenAt(charVoice, time - charVoice.startTime);
+          const isMouthOpen = currentVowelAt(charVoice, time - charVoice.startTime) !== null;
           activeImg = isMouthOpen ? speakingImg : idleImg || speakingImg;
         } else {
           activeImg = speakingImg;

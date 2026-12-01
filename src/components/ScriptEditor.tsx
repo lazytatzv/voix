@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Zap,
   Sparkles,
+  AlertTriangle,
 } from 'lucide-react';
 import { Character, Marker, VoiceItem } from '../types';
 import { CustomSelect } from './CustomSelect';
@@ -22,6 +23,7 @@ import {
   ParsedScriptLine,
   ParsedYamlConfig,
   generateYamlConfigHeader,
+  validateScriptYaml,
 } from '../utils/scriptParser';
 
 interface ScriptEditorProps {
@@ -194,6 +196,10 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
 }) => {
   const [tab, setTab] = useState<'cards' | 'yaml'>('cards');
   const [yamlText, setYamlText] = useState<string>(() => itemsToRawText(items, characters));
+
+  /** Live validation warnings for the YAML pane: silently-dropped keys,
+   * unknown speakers, YAML syntax errors — surfaced as you type. */
+  const yamlIssues = useMemo(() => validateScriptYaml(yamlText, characters), [yamlText, characters]);
   const [yamlScrollTop, setYamlScrollTop] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
   const debounceTimerRef = useRef<number | null>(null);
@@ -742,6 +748,29 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
               spellCheck={false}
             />
           </div>
+
+          {/* Validation strip: surface keys/speakers the parser would silently drop. */}
+          {yamlIssues.length > 0 && (
+            <div className="flex-shrink-0 max-h-24 overflow-y-auto border-t border-[#3d3417] bg-[#1b1a12] px-3 py-1.5 space-y-0.5">
+              {yamlIssues.slice(0, 6).map((issue, index) => (
+                <p
+                  key={`${issue.path}-${index}`}
+                  className="text-[10px] font-mono text-amber-200/90 leading-relaxed flex items-start gap-1.5"
+                >
+                  <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0 text-amber-400/80" />
+                  <span>
+                    <span className="text-amber-400/70">{issue.path}: </span>
+                    {issue.message}
+                  </span>
+                </p>
+              ))}
+              {yamlIssues.length > 6 && (
+                <p className="text-[10px] font-mono text-amber-200/60 pl-4">
+                  +{yamlIssues.length - 6} more warnings
+                </p>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         /* Main Content: Dialogue Cards List */

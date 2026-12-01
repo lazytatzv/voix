@@ -70,6 +70,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [resultMessage, setResultMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [includeBackgroundAudio, setIncludeBackgroundAudio] = useState(true);
+  const [audioOnly, setAudioOnly] = useState(false);
   const [showTerminalOverlay, setShowTerminalOverlay] = useState(true);
   const [rangeStart, setRangeStart] = useState(0);
   const [rangeEnd, setRangeEnd] = useState(0);
@@ -170,18 +171,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const browseOutput = async () => {
     try {
       const picked = await saveDialog({
-        title: 'Export video to...',
+        title: audioOnly ? 'Export audio to...' : 'Export video to...',
         defaultPath: outputPath || 'voix_output.mp4',
-        filters: [
-          { name: 'MP4 Video', extensions: ['mp4'] },
-          { name: 'Matroska Video', extensions: ['mkv'] },
-          { name: 'WebM Video', extensions: ['webm'] },
-        ],
+        filters: audioOnly
+          ? [
+              { name: 'MP3 Audio', extensions: ['mp3'] },
+              { name: 'WAV Audio', extensions: ['wav'] },
+              { name: 'AAC Audio', extensions: ['m4a'] },
+            ]
+          : [
+              { name: 'MP4 Video', extensions: ['mp4'] },
+              { name: 'Matroska Video', extensions: ['mkv'] },
+              { name: 'WebM Video', extensions: ['webm'] },
+            ],
       });
       if (picked) setOutputPath(picked);
     } catch (err) {
       console.warn('Save dialog failed:', err);
     }
+  };
+
+  /** Audio-only flips the output extension so the codec follows it. */
+  const handleAudioOnlyToggle = (next: boolean) => {
+    setAudioOnly(next);
+    setOutputPath((prev) =>
+      prev ? prev.replace(/\.(mp4|mkv|webm|mp3|wav|m4a)$/i, next ? '.mp3' : '.mp4') : prev
+    );
   };
 
   const handleStartExport = async () => {
@@ -191,6 +206,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     if (rangeError) {
       setErrorMessage(rangeError);
+      return;
+    }
+    if (audioOnly && !project.items.some((it) => it.type === 'voice' || it.type === 'audio')) {
+      setErrorMessage('Audio-only export needs at least one voice or audio item.');
       return;
     }
     const exportStart = Math.max(0, rangeStart);
@@ -230,6 +249,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         backgroundPath: videoPath,
         backgroundVolume: includeBackgroundAudio ? project.timeline.videoVolume ?? 1 : 0,
         showTerminal: showTerminalOverlay,
+        audioOnly,
         startTime: exportStart,
         endTime: exportEnd,
         signal: controller.signal,
@@ -408,8 +428,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </button>
             </div>
             <p className="text-[10px] text-[#6f7276] font-mono">
-              Extension selects the container: .mp4 / .mkv → H.264 + AAC, .webm → VP9 + Opus.
+              {audioOnly
+                ? 'Extension selects the audio codec: .mp3 → MP3, .wav → lossless PCM, .m4a → AAC.'
+                : 'Extension selects the container: .mp4 / .mkv → H.264 + AAC, .webm → VP9 + Opus.'}
             </p>
+            <label className="flex items-center gap-2 text-[11px] font-mono text-[#c4c7c5] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={audioOnly}
+                onChange={(e) => handleAudioOnlyToggle(e.target.checked)}
+                disabled={isExporting}
+                className="accent-[#3b82f6]"
+              />
+              Audio only (no video) — export the mixed audio for podcast / voice versions
+            </label>
           </section>
 
           <section className="space-y-2">

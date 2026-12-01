@@ -560,6 +560,277 @@ function applyExpressionTags(line: ParsedScriptLine): ParsedScriptLine {
   return { ...line, text, expressionTimeline: timeline };
 }
 
+/* ------------------------------------------------------------------ *
+ * Script YAML validation
+ *
+ * The parser is deliberately forgiving: unknown keys and unmatched
+ * speakers are silently dropped or fall back to the first character.
+ * That robustness is great for playback and terrible for authoring —
+ * "positon" quietly doing nothing is the worst kind of editor bug.
+ * validateScriptYaml surfaces those silent losses as actionable
+ * warnings, without changing any parsing behavior.
+ * ------------------------------------------------------------------ */
+
+export interface ScriptValidationIssue {
+  /** YAML-ish location, e.g. "config.characters.zundamon" or "line 3". */
+  path: string;
+  message: string;
+}
+
+/** Keys a dialogue line mapping may contain (case-insensitive). */
+const LINE_KEYS = [
+  'speaker', 'char', 'character', 'text', 'dialogue', 'content', 'emotion',
+  'se', 'sound', 'sfx', 'anim', 'motion', 'scale', 'flip', 'fliph',
+  'cmd', 'terminal', 'output', 'time', 'speed', 'pitch', 'pause', 'wait', 'sleep',
+];
+/** Keys inside a short-key line's nested object (e.g. "- z: { ... }"). */
+const INNER_LINE_KEYS = LINE_KEYS.filter((k) => k !== 'speaker' && k !== 'char' && k !== 'character');
+const CONFIG_KEYS = ['characters'];
+const CHARACTER_CONFIG_KEYS = ['position', 'x', 'y', 'scale', 'flip', 'fliph', 'subtitles', 'subtitle'];
+
+function editDistance(a: string, b: string): number {
+  const rows = a.length + 1;
+  const cols = b.length + 1;
+  const dp: number[][] = Array.from({ length: rows }, () => new Array(cols).fill(0));
+  for (let i = 0; i < rows; i += 1) dp[i][0] = i;
+  for (let j = 0; j < cols; j += 1) dp[0][j] = j;
+  for (let i = 1; i < rows; i += 1) {
+    for (let j = 1; j < cols; j += 1) {
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+  }
+  return dp[rows - 1][cols - 1];
+}
+
+/** Suggest a known key when the input looks like a typo (distance <= 2). */
+function suggestKey(key: string, candidates: string[]): string | undefined {
+  const lower = key.toLowerCase();
+  let best: string | undefined;
+  let bestScore = 3;
+  candidates.forEach((candidate) => {
+    const score = editDistance(lower, candidate.toLowerCase());
+    if (score < bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  });
+  return bestScore <= 2 && best && best.toLowerCase() !== lower ? best : undefined;
+}
+
+function unknownKeyIssue(path: string, key: string, candidates: string[]): ScriptValidationIssue {
+  const suggestion = suggestKey(key, candidates);
+  return {
+    path,
+    message: suggestion
+      ? `Unknown key "${key}" — did you mean "${suggestion}"? It is silently ignored.`
+      : `Unknown key "${key}" is silently ignored.`,
+  };
+}
+
+/** Loose speaker-name check (mirror of matchCharacter's heuristics). */
+function speakerLooksKnown(speaker: string, characters: Character[]): boolean {
+  const query = speaker.trim().toLowerCase();
+  if (!query) return true;
+  if (/^\d+$/.test(query)) return true;
+  return characters.some((c, i) => {
+    const name = c.name.trim().toLowerCase();
+    return (
+      name === query ||
+      c.id.toLowerCase() === query ||
+      name.startsWith(query) ||
+      query.startsWith(name) ||
+      getCharacterShortPrefix(c, i) === query ||
+      (name.length > 0 && query.startsWith(name[0]))
+    );
+  });
+}
+
+/** Validate the config/settings/preferences block of a parsed YAML root. */
+function validateConfigBlock(root: Record<string, unknown>, issues: ScriptValidationIssue[]): void {
+  const config = (root.config ?? root.settings ?? root.preferences) as Record<string, unknown> | undefined;
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return;
+  Object.keys(config).forEach((key) => {
+    if (!CONFIG_KEYS.includes(key)) {
+      issues.push(unknownKeyIssue('config', key, CONFIG_KEYS));
+    }
+  });
+  const chars = config.characters;
+  if (chars && typeof chars === 'object' && !Array.isArray(chars)) {
+    Object.entries(chars as Record<string, unknown>).forEach(([name, entry]) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
+      Object.keys(entry as Record<string, unknown>).forEach((key) => {
+        if (!CHARACTER_CONFIG_KEYS.includes(key.toLowerCase())) {
+          issues.push(unknownKeyIssue(`config.characters.${name}`, key, CHARACTER_CONFIG_KEYS));
+        }
+      });
+    });
+  }
+}
+
+/** Validate one dialogue line mapping (dropped keys, unknown speakers). */
+function validateLineEntry(
+  entry: unknown,
+  path: string,
+  characters: Character[],
+  issues: ScriptValidationIssue[]
+): void {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
+  const rec = entry as Record<string, unknown>;
+  const keys = Object.keys(rec);
+  const reserved = new Set(LINE_KEYS);
+  const nonReserved = keys.filter((k) => !reserved.has(k.toLowerCase()));
+  const hasExplicit = keys.some((k) => /^(speaker|char|character|text|dialogue)$/i.test(k));
+  if (hasExplicit) {
+    nonReserved.forEach((key) => issues.push(unknownKeyIssue(path, key, LINE_KEYS)));
+  } else {
+    nonReserved.slice(1).forEach((key) => issues.push(unknownKeyIssue(path, key, LINE_KEYS)));
+  }
+  const speakerKey = hasExplicit ? keys.find((k) => /^(speaker|char|character)$/i.test(k)) : nonReserved[0];
+  if (!speakerKey) return;
+  // Short-key form (- z: "...") carries the speaker in the key itself;
+  // explicit form (- speaker: ...) carries it in the value.
+  const rawSpeaker = hasExplicit ? String(rec[speakerKey] ?? '') : speakerKey;
+  const { speaker } = extractSpeakerAndExpression(rawSpeaker);
+  if (
+    speaker &&
+    !/^(pause|system)$/i.test(speaker) &&
+    characters.length > 0 &&
+    !speakerLooksKnown(speaker, characters)
+  ) {
+    issues.push({
+      path,
+      message: `Speaker "${speaker}" matches no character — the first character is used instead. Check the name or register it in Characters.`,
+    });
+  }
+  // Nested object form: validate inner keys too.
+  const inner = rec[speakerKey];
+  if (!hasExplicit && inner && typeof inner === 'object' && !Array.isArray(inner)) {
+    Object.keys(inner as Record<string, unknown>).forEach((key) => {
+      if (!INNER_LINE_KEYS.includes(key.toLowerCase())) {
+        issues.push(unknownKeyIssue(`${path}.${speakerKey}`, key, INNER_LINE_KEYS));
+      }
+    });
+  }
+}
+
+/** Find the dialogue line list the same way extractLinesFromYaml does. */
+function findLineList(root: Record<string, unknown>): unknown[] | null {
+  for (const key of ['script', 'dialogue', 'lines', 'timeline', 'items']) {
+    if (Array.isArray(root[key])) return root[key] as unknown[];
+  }
+  const firstArray = Object.values(root).find(Array.isArray);
+  return firstArray ? (firstArray as unknown[]) : null;
+}
+
+/**
+ * Statically validate a script YAML document and report keys/values that the
+ * parser would silently drop. Mirrors the real two-stage parser: strict YAML
+ * first, then the Voix "config header + top-level sequence" pseudo-format,
+ * so legitimate scripts never produce false syntax errors.
+ */
+export function validateScriptYaml(
+  rawText: string,
+  characters: Character[] = []
+): ScriptValidationIssue[] {
+  const issues: ScriptValidationIssue[] = [];
+  const trimmed = rawText.trim();
+  if (!trimmed) return issues;
+
+  let data: unknown;
+  let parseError: unknown;
+  try {
+    data = YAML.parse(trimmed);
+  } catch (err) {
+    parseError = err;
+  }
+
+  if (parseError !== undefined) {
+    // Voix scripts commonly put "config: ..." above a bare "- speaker: ..."
+    // sequence. That is not strictly valid YAML, but the fallback parser
+    // accepts it — validate the header and each entry independently.
+    const firstItem = trimmed.search(/^- /m);
+    if (firstItem < 0) {
+      issues.push({
+        path: 'yaml',
+        message: `YAML syntax error: ${parseError instanceof Error ? parseError.message : String(parseError)}`,
+      });
+      return issues;
+    }
+    if (firstItem > 0) {
+      try {
+        const header = YAML.parse(trimmed.slice(0, firstItem));
+        if (header && typeof header === 'object' && !Array.isArray(header)) {
+          validateConfigBlock(header as Record<string, unknown>, issues);
+        }
+      } catch {
+        issues.push({ path: 'config', message: 'The config header is not valid YAML.' });
+      }
+    }
+    const chunks = trimmed.slice(firstItem).split(/(?=^- )/m).filter((chunk) => chunk.trim());
+    chunks.forEach((chunk, index) => {
+      let entryData: unknown;
+      try {
+        entryData = YAML.parse(chunk);
+      } catch {
+        issues.push({ path: `entry ${index + 1}`, message: 'YAML syntax error in this entry.' });
+        return;
+      }
+      if (Array.isArray(entryData)) {
+        entryData.forEach((entry) => validateLineEntry(entry, `line ${index + 1}`, characters, issues));
+      }
+    });
+    return issues;
+  }
+
+  if (!data || typeof data !== 'object') return issues;
+  if (Array.isArray(data)) {
+    data.forEach((entry, index) => validateLineEntry(entry, `line ${index + 1}`, characters, issues));
+    return issues;
+  }
+
+  const root = data as Record<string, unknown>;
+  validateConfigBlock(root, issues);
+  const list = findLineList(root);
+  if (list) {
+    list.forEach((entry, index) => validateLineEntry(entry, `line ${index + 1}`, characters, issues));
+    return issues;
+  }
+
+  const hasConfig = Boolean(root.config ?? root.settings ?? root.preferences);
+  const values = Object.values(root);
+  if (!hasConfig && values.length > 0 && values.every((v) => typeof v === 'string')) {
+    // Colon-style script ("ずんだもん: セリフ") parsed as a YAML mapping.
+    Object.keys(root).forEach((key, index) => {
+      const { speaker } = extractSpeakerAndExpression(key);
+      if (speaker && characters.length > 0 && !speakerLooksKnown(speaker, characters)) {
+        issues.push({
+          path: `line ${index + 1}`,
+          message: `Speaker "${speaker}" matches no character — the first character is used instead.`,
+        });
+      }
+    });
+    return issues;
+  }
+
+  // Top-level keys that are neither line lists nor config are dropped.
+  Object.keys(root).forEach((key) => {
+    if (
+      !['script', 'dialogue', 'lines', 'timeline', 'items', 'config', 'settings', 'preferences'].includes(key) &&
+      !Array.isArray(root[key])
+    ) {
+      issues.push({
+        path: key,
+        message: `Unknown top-level key "${key}" is silently ignored. Line lists belong under script:, settings under config:.`,
+      });
+    }
+  });
+  return issues;
+}
+
 /**
  * 話者文字列（短縮記号 "ず", "め", "z", "m", "1", "2" またはフルネーム）から該当キャラクターを特定
  */

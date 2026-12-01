@@ -986,6 +986,10 @@ pub struct ExportJobPayload {
     /// Typical: -14 (YouTube), -16 (podcast). Applied as single-pass loudnorm.
     #[serde(default)]
     pub loudness_target: f64,
+    /// Skip video entirely and write only the mixed audio track. The codec
+    /// follows the output extension: .wav → PCM, .mp3 → libmp3lame, else AAC.
+    #[serde(default)]
+    pub audio_only: bool,
     pub background_volume: f64,
     /// Seconds into the source video used at timeline position 0.
     #[serde(default)]
@@ -1377,17 +1381,21 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
         has_bg_audio = false;
     }
 
-    // Input 1: transparent overlay frames streamed over stdin.
-    cmd.arg("-f")
-        .arg("image2pipe")
-        .arg("-framerate")
-        .arg(overlay_fps.to_string())
-        .arg("-c:v")
-        .arg("png")
-        .arg("-i")
-        .arg("pipe:0");
+    // Input 1: transparent overlay frames streamed over stdin. Audio-only
+    // exports skip it entirely, so audio clips start at index 1 instead.
+    if !payload.audio_only {
+        cmd.arg("-f")
+            .arg("image2pipe")
+            .arg("-framerate")
+            .arg(overlay_fps.to_string())
+            .arg("-c:v")
+            .arg("png")
+            .arg("-i")
+            .arg("pipe:0");
+    }
 
-    // Audio inputs start at index 2.
+    // Audio inputs start at index 2 (1 for audio-only exports).
+    let audio_input_base = if payload.audio_only { 1 } else { 2 };
     let mut audio_input_indices = Vec::new();
     for clip in &payload.audio_clips {
         let clip_path = expand_tilde(&clip.path);
@@ -1461,21 +1469,23 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
             ),
         }
     };
-    filter.push_str(&format!(
-        "[0:v]{pts}{chain},setsar=1,tpad=stop_mode=clone:stop_duration={d}[bgv];",
-        pts = setpts,
-        chain = fit_chain,
-        d = duration
-    ));
-    // VAAPI encoders require frames uploaded to GPU memory first.
-    let overlay_tail = if video_encoder == VideoEncoder::Vaapi {
-        ",format=nv12,hwupload"
-    } else {
-        ""
-    };
-    filter.push_str(&format!(
-        "[1:v]format=rgba[ovl];[bgv][ovl]overlay=0:0:format=auto:shortest=0{overlay_tail}[v];"
-    ));
+    if !payload.audio_only {
+        filter.push_str(&format!(
+            "[0:v]{pts}{chain},setsar=1,tpad=stop_mode=clone:stop_duration={d}[bgv];",
+            pts = setpts,
+            chain = fit_chain,
+            d = duration
+        ));
+        // VAAPI encoders require frames uploaded to GPU memory first.
+        let overlay_tail = if video_encoder == VideoEncoder::Vaapi {
+            ",format=nv12,hwupload"
+        } else {
+            ""
+        };
+        filter.push_str(&format!(
+            "[1:v]format=rgba[ovl];[bgv][ovl]overlay=0:0:format=auto:shortest=0{overlay_tail}[v];"
+        ));
+    }
 
     let mut amix_labels: Vec<String> = Vec::new();
     if has_bg_audio && payload.background_volume > 0.001 {
@@ -1492,7 +1502,7 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
     }
 
     for (i, clip) in audio_input_indices.iter().enumerate() {
-        let input_idx = 2 + i;
+        let input_idx = audio_input_base + i;
         let offset = clip.offset.max(0.0);
         let speed = if clip.speed.is_finite() {
             clip.speed.clamp(0.25, 4.0)
@@ -1535,16 +1545,53 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
     }
 
     let has_audio = !amix_labels.is_empty();
-    if has_audio {
-        // Optional broadcast-style loudness normalization (EBU R128 single-pass).
-        let loudness_stage = if payload.loudness_target.abs() > 0.001 {
-            format!(
-                ",loudnorm=I={:.1}:TP=-1.5:LRA=11",
-                payload.loudness_target
-            )
-        } else {
-            String::new()
-        };
+    // Optional broadcast-style loudness normalization (EBU R128 single-pass).
+    let loudness_stage = if payload.loudness_target.abs() > 0.001 {
+        format!(
+            ",loudnorm=I={:.1}:TP=-1.5:LRA=11",
+            payload.loudness_target
+        )
+    } else {
+        String::new()
+    };
+    if payload.audio_only {
+        if !has_audio {
+            return Err(
+                "Audio-only export needs at least one voice, BGM or audio item with sound."
+                    .to_string(),
+            );
+        }
+        filter.push_str(&format!(
+            "{}amix=inputs={}:duration=longest:normalize=0{},alimiter=limit=0.95,atrim=0:{}[outa]",
+            amix_labels.join(""),
+            amix_labels.len(),
+            loudness_stage,
+            duration
+        ));
+        cmd.arg("-filter_complex").arg(filter);
+        cmd.arg("-map").arg("[outa]");
+        cmd.arg("-vn");
+        // The extension picks the audio codec: lossless WAV, ubiquitous MP3,
+        // or AAC (default, covers .m4a).
+        let ext = std::path::Path::new(&output_path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        match ext.as_str() {
+            "wav" => {
+                cmd.arg("-c:a").arg("pcm_s16le");
+            }
+            "mp3" => {
+                cmd.arg("-c:a").arg("libmp3lame");
+                cmd.arg("-q:a").arg("2");
+            }
+            _ => {
+                cmd.arg("-c:a").arg("aac");
+                cmd.arg("-b:a").arg("192k");
+            }
+        }
+    } else if has_audio {
         filter.push_str(&format!(
             "{}amix=inputs={}:duration=longest:normalize=0{},alimiter=limit=0.95,atrim=0:{}[outa]",
             amix_labels.join(""),
@@ -1562,50 +1609,55 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
     }
 
     cmd.arg("-t").arg(format!("{:.3}", duration));
-    cmd.arg("-r").arg(fps.to_string());
-    if is_webm {
-        cmd.arg("-c:v").arg("libvpx-vp9");
-        cmd.arg("-b:v").arg("0");
-        cmd.arg("-crf").arg((crf + 10).min(63).to_string());
-        cmd.arg("-row-mt").arg("1");
-        cmd.arg("-pix_fmt").arg("yuv420p");
-        if has_audio {
-            cmd.arg("-c:a").arg("libopus");
-            cmd.arg("-b:a").arg("160k");
-        }
+    if payload.audio_only {
+        // No video stream: frame rate, pixel format and video codecs do not
+        // apply. The audio codec was already chosen by extension above.
     } else {
-        match video_encoder {
-            VideoEncoder::Vaapi => {
-                cmd.arg("-vaapi_device").arg("/dev/dri/renderD128");
-                cmd.arg("-c:v").arg("h264_vaapi");
-                // VAAPI has no CRF; approximate the CRF quality with constant QP.
-                let qp = (crf + 2).clamp(18, 34);
-                cmd.arg("-qp").arg(qp.to_string());
-            }
-            VideoEncoder::Nvenc => {
-                cmd.arg("-c:v").arg("h264_nvenc");
-                cmd.arg("-preset").arg("p4");
-                cmd.arg("-rc").arg("vbr");
-                cmd.arg("-cq").arg(crf.to_string());
-                cmd.arg("-b:v").arg("0");
-            }
-            VideoEncoder::Cpu => {
-                cmd.arg("-c:v").arg("libx264");
-                cmd.arg("-preset").arg(&preset);
-                cmd.arg("-crf").arg(crf.to_string());
-            }
-        }
-        // VAAPI frames are already in GPU memory (nv12), so the software
-        // pixel format must not be forced.
-        if video_encoder != VideoEncoder::Vaapi {
+        cmd.arg("-r").arg(fps.to_string());
+        if is_webm {
+            cmd.arg("-c:v").arg("libvpx-vp9");
+            cmd.arg("-b:v").arg("0");
+            cmd.arg("-crf").arg((crf + 10).min(63).to_string());
+            cmd.arg("-row-mt").arg("1");
             cmd.arg("-pix_fmt").arg("yuv420p");
-        }
-        if output_path.to_lowercase().ends_with(".mp4") {
-            cmd.arg("-movflags").arg("+faststart");
-        }
-        if has_audio {
-            cmd.arg("-c:a").arg("aac");
-            cmd.arg("-b:a").arg("192k");
+            if has_audio {
+                cmd.arg("-c:a").arg("libopus");
+                cmd.arg("-b:a").arg("160k");
+            }
+        } else {
+            match video_encoder {
+                VideoEncoder::Vaapi => {
+                    cmd.arg("-vaapi_device").arg("/dev/dri/renderD128");
+                    cmd.arg("-c:v").arg("h264_vaapi");
+                    // VAAPI has no CRF; approximate the CRF quality with constant QP.
+                    let qp = (crf + 2).clamp(18, 34);
+                    cmd.arg("-qp").arg(qp.to_string());
+                }
+                VideoEncoder::Nvenc => {
+                    cmd.arg("-c:v").arg("h264_nvenc");
+                    cmd.arg("-preset").arg("p4");
+                    cmd.arg("-rc").arg("vbr");
+                    cmd.arg("-cq").arg(crf.to_string());
+                    cmd.arg("-b:v").arg("0");
+                }
+                VideoEncoder::Cpu => {
+                    cmd.arg("-c:v").arg("libx264");
+                    cmd.arg("-preset").arg(&preset);
+                    cmd.arg("-crf").arg(crf.to_string());
+                }
+            }
+            // VAAPI frames are already in GPU memory (nv12), so the software
+            // pixel format must not be forced.
+            if video_encoder != VideoEncoder::Vaapi {
+                cmd.arg("-pix_fmt").arg("yuv420p");
+            }
+            if output_path.to_lowercase().ends_with(".mp4") {
+                cmd.arg("-movflags").arg("+faststart");
+            }
+            if has_audio {
+                cmd.arg("-c:a").arg("aac");
+                cmd.arg("-b:a").arg("192k");
+            }
         }
     }
     cmd.arg("-progress").arg("pipe:1");

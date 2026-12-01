@@ -147,6 +147,54 @@ export function projectToYaml(project: VoixProject): string {
   return header + YAML.stringify(body, { indent: 2, lineWidth: 0 });
 }
 
+/**
+ * Serialize one or more timeline items to a YAML clipboard snippet.
+ * The result is lossless (all non-volatile fields) and pastes back into the
+ * timeline with Ctrl+Shift+V, so YAML becomes a first-class editing surface:
+ * copy an item, tweak it by hand, paste as a new item.
+ */
+export function itemsToYamlSnippet(items: TimelineItem[]): string {
+  const clean = items.map(stripVolatileItemFields);
+  const body = clean.length === 1 ? clean[0] : { voixItems: clean };
+  return (
+    '# Voix item snippet — paste into the timeline with Ctrl+Shift+V.\n' +
+    YAML.stringify(body, { indent: 2, lineWidth: 0 })
+  );
+}
+
+/**
+ * Parse a pasted YAML snippet back into timeline items. Accepts a single item
+ * mapping, a bare list of items, or the { voixItems: [...] } wrapper produced
+ * by itemsToYamlSnippet. Unknown entries are dropped, unknown fields normalized.
+ */
+export function itemsFromYamlText(text: string): TimelineItem[] {
+  if (!text || !text.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = YAML.parse(text);
+  } catch {
+    return [];
+  }
+  // Only structured input is an item snippet; scalars like "42" are not.
+  if (!parsed || typeof parsed !== 'object') return [];
+  if (Array.isArray(parsed)) {
+    return parsed
+      .filter((raw) => raw && typeof raw === 'object' && !Array.isArray(raw))
+      .map((raw, i) => normalizeItem(raw, i))
+      .filter(Boolean) as TimelineItem[];
+  }
+  const rec = asRecord(parsed);
+  const wrapped = rec.voixItems ?? rec.items;
+  if (Array.isArray(wrapped)) {
+    return wrapped
+      .filter((raw) => raw && typeof raw === 'object' && !Array.isArray(raw))
+      .map((raw, i) => normalizeItem(raw, i))
+      .filter(Boolean) as TimelineItem[];
+  }
+  const one = normalizeItem(parsed, 0);
+  return one ? [one] : [];
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -248,6 +296,13 @@ function normalizeCharacter(raw: unknown, index: number): Character | null {
       expressions: avatar.expressions
         ? Object.fromEntries(
             Object.entries(asRecord(avatar.expressions)).map(([k, v]) => [k, String(v)])
+          )
+        : undefined,
+      mouths: avatar.mouths
+        ? Object.fromEntries(
+            Object.entries(asRecord(avatar.mouths))
+              .filter(([k]) => ['a', 'i', 'u', 'e', 'o'].includes(k))
+              .map(([k, v]) => [k, String(v)])
           )
         : undefined,
     },

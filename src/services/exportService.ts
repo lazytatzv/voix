@@ -42,6 +42,8 @@ export interface ExecuteExportOptions {
   backgroundVolume?: number;
   /** Render terminal-style overlay boxes for voice items with terminal data. */
   showTerminal?: boolean;
+  /** Skip the overlay render and write only the mixed audio (MP3/WAV/AAC by extension). */
+  audioOnly?: boolean;
   /** Export only this portion of the timeline, in seconds. */
   startTime?: number;
   endTime?: number;
@@ -92,6 +94,8 @@ interface StreamExportPayload {
   hardware_acceleration: string;
   /** Integrated loudness target in LUFS for the final mix (0 disables). */
   loudness_target: number;
+  /** Skip video entirely; write only the mixed audio track. */
+  audio_only: boolean;
   background_volume: number;
   video_offset: number;
   video_speed: number;
@@ -425,6 +429,7 @@ export async function executeExportVideo(options: ExecuteExportOptions): Promise
       loudness_target: project.timeline.loudness?.enabled
         ? project.timeline.loudness.target || -16
         : 0,
+      audio_only: options.audioOnly === true,
       background_volume: videoMuted || videoHidden
         ? 0
         : options.backgroundVolume ?? project.timeline.videoVolume ?? 1,
@@ -438,35 +443,42 @@ export async function executeExportVideo(options: ExecuteExportOptions): Promise
     };
     await invoke('begin_stream_export', { payload });
 
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d', { alpha: true });
-    if (!ctx) throw new Error('Could not create an offscreen canvas context.');
-
-    const totalFrames = Math.max(1, Math.ceil(duration * overlayFps));
-    for (let frame = 0; frame < totalFrames; frame++) {
+    if (options.audioOnly) {
+      // Audio-only: there are no overlay frames to stream. FFmpeg sees EOF on
+      // stdin right away and encodes just the mixed audio track.
       throwIfAborted();
-      const time = Math.min(exportEnd - 0.0001, exportStart + frame / overlayFps);
-      drawOverlayFrame(ctx, {
-        width,
-        height,
-        time,
-        characters: project.characters,
-        items: project.items,
-        tracks: project.tracks,
-        isPlaying: true,
-        showTerminal: options.showTerminal !== false,
-        showSafeArea: false,
-      });
-      const png = await canvasToPngBytes(canvas);
-      await invoke('write_export_frame_raw', png);
-      if (frame % 4 === 0 || frame === totalFrames - 1) {
-        report({
-          phase: 'rendering',
-          percent: 20 + ((frame + 1) / totalFrames) * 45,
-          message: `Rendering overlay ${frame + 1}/${totalFrames}`,
+      report({ phase: 'encoding', percent: 30, message: 'Mixing audio track...' });
+    } else {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d', { alpha: true });
+      if (!ctx) throw new Error('Could not create an offscreen canvas context.');
+
+      const totalFrames = Math.max(1, Math.ceil(duration * overlayFps));
+      for (let frame = 0; frame < totalFrames; frame++) {
+        throwIfAborted();
+        const time = Math.min(exportEnd - 0.0001, exportStart + frame / overlayFps);
+        drawOverlayFrame(ctx, {
+          width,
+          height,
+          time,
+          characters: project.characters,
+          items: project.items,
+          tracks: project.tracks,
+          isPlaying: true,
+          showTerminal: options.showTerminal !== false,
+          showSafeArea: false,
         });
+        const png = await canvasToPngBytes(canvas);
+        await invoke('write_export_frame_raw', png);
+        if (frame % 4 === 0 || frame === totalFrames - 1) {
+          report({
+            phase: 'rendering',
+            percent: 20 + ((frame + 1) / totalFrames) * 45,
+            message: `Rendering overlay ${frame + 1}/${totalFrames}`,
+          });
+        }
       }
     }
 

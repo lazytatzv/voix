@@ -73,6 +73,8 @@ import {
   DEFAULT_SUBTITLE_STYLE,
   computeProjectDuration,
   createEmptyProject,
+  itemsFromYamlText,
+  itemsToYamlSnippet,
   projectFromYaml,
 } from './utils/projectYaml';
 import { loadCharactersFromConfig, loadSettingsFromConfig, saveCharactersToConfig } from './services/configService';
@@ -289,6 +291,8 @@ export function App() {
   const selectedItemIdRef = useRef<string | null>(null);
   const selectedItemIdsRef = useRef<string[]>([]);
   const clipboardRef = useRef<TimelineItem[]>([]);
+  /** Last "Copy as YAML" snippet. System clipboard is a fallback for paste. */
+  const yamlClipboardRef = useRef<string>('');
   const [inspectedItemId, setInspectedItemId] = useState<string | null>(null);
 
   // Modals
@@ -1993,6 +1997,58 @@ export function App() {
     );
   }, [commitProject]);
 
+  /** Copy selected items as an editable YAML snippet (system + app clipboard). */
+  const handleCopyItemsYaml = useCallback((ids: string[]) => {
+    const items = projectRef.current.items.filter((entry) => ids.includes(entry.id));
+    if (items.length === 0) return;
+    const yaml = itemsToYamlSnippet(items);
+    yamlClipboardRef.current = yaml;
+    navigator.clipboard?.writeText(yaml).catch(() => {});
+    setToast(
+      items.length > 1
+        ? `Copied ${items.length} items as YAML`
+        : `Copied ${items[0].name || items[0].type} as YAML`
+    );
+  }, []);
+
+  /** Paste a YAML snippet (app clipboard first, system clipboard fallback). */
+  const handlePasteYamlItems = useCallback(async () => {
+    let text = yamlClipboardRef.current;
+    if (!text) {
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        text = '';
+      }
+    }
+    const parsed = itemsFromYamlText(text);
+    if (parsed.length === 0) {
+      setToast('No Voix YAML to paste — copy an item as YAML first (Ctrl+Shift+C)');
+      return;
+    }
+    const baseStart = Math.min(...parsed.map((source) => source.startTime));
+    const targetStart = currentTimeRef.current;
+    const clones = parsed.map(
+      (source) =>
+        ({
+          ...source,
+          id: newId(source.type),
+          startTime: Number((targetStart + (source.startTime - baseStart)).toFixed(3)),
+        }) as TimelineItem
+    );
+    commitProject((previous) => ({ ...previous, items: [...previous.items, ...clones] }));
+    const cloneIds = clones.map((clone) => clone.id);
+    selectedItemIdsRef.current = cloneIds;
+    setSelectedItemIds(cloneIds);
+    setSelectedItemId(cloneIds[0] ?? null);
+    setInspectedItemId(cloneIds[0] ?? null);
+    setToast(
+      clones.length > 1
+        ? `Pasted ${clones.length} items from YAML`
+        : 'Pasted item from YAML'
+    );
+  }, [commitProject]);
+
   const handleSplitItem = async (id: string, splitTime: number) => {
     const current = projectRef.current;
     const item = current.items.find((it) => it.id === id);
@@ -2940,10 +2996,21 @@ export function App() {
           if (selection.length > 0) handleDuplicateItems(selection);
           return;
         }
+        if (!editable && key === 'c' && event.shiftKey) {
+          event.preventDefault();
+          const selection = selectedItemIdsRef.current;
+          if (selection.length > 0) handleCopyItemsYaml(selection);
+          return;
+        }
         if (!editable && key === 'c') {
           event.preventDefault();
           const selection = selectedItemIdsRef.current;
           if (selection.length > 0) handleCopyItems(selection);
+          return;
+        }
+        if (!editable && key === 'v' && event.shiftKey) {
+          event.preventDefault();
+          void handlePasteYamlItems();
           return;
         }
         if (!editable && key === 'v') {
@@ -3031,6 +3098,7 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     handleCopyItems,
+    handleCopyItemsYaml,
     handleDeleteItems,
     handleNudgeItems,
     handleRippleDeleteItems,
@@ -3040,6 +3108,7 @@ export function App() {
     handleNewProject,
     handleOpenProject,
     handlePasteItems,
+    handlePasteYamlItems,
     handleRedo,
     handleSaveProject,
     handleSeek,
@@ -3452,6 +3521,7 @@ export function App() {
         onSeek={handleSeek}
         onSynthesize={handleSynthesizeItem}
         onDuplicate={handleDuplicateItem}
+        onCopyAsYaml={(id) => handleCopyItemsYaml([id])}
       />
 
       <ExportModal

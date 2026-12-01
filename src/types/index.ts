@@ -200,6 +200,8 @@ export interface CharacterAvatar {
   speaking?: string;
   blinking?: string;
   expressions?: Record<string, string>; // e.g. smile, shock, trouble, angry
+  /** Vowel-specific mouth sprites. When present, talking follows VOICEVOX phoneme timings (a/i/u/e/o) instead of a rhythmic flap. */
+  mouths?: Partial<Record<'a' | 'i' | 'u' | 'e' | 'o', string>>;
   /** When true, flap between idle and speaking mouth while talking. Keep false for pose-based tachie. */
   lipFlap?: boolean;
 }
