@@ -1,7 +1,11 @@
-import { resolveImageToDataUrl, clearResolvedImageCache } from '../utils/imageUtils';
+import { resolveImageToDataUrl, clearResolvedImageCache, getProjectBaseDir } from '../utils/imageUtils';
 
 const cache = new Map<string, HTMLImageElement>();
 const loading = new Map<string, Promise<HTMLImageElement | null>>();
+
+function imageCacheKey(src: string): string {
+  return `${getProjectBaseDir() ?? ''}|${src}`;
+}
 
 export interface ImageContentBounds {
   /** Normalized coordinates of the visible (non-transparent) pixels. */
@@ -84,7 +88,7 @@ export function getImageContentBounds(
 
 export function getCachedImage(src?: string | null): HTMLImageElement | null {
   if (!src) return null;
-  const img = cache.get(src);
+  const img = cache.get(imageCacheKey(src));
   return img && img.complete && img.naturalWidth > 0 ? img : null;
 }
 
@@ -92,7 +96,8 @@ export async function loadImage(src?: string | null): Promise<HTMLImageElement |
   if (!src) return null;
   const cached = getCachedImage(src);
   if (cached) return cached;
-  const pending = loading.get(src);
+  const key = imageCacheKey(src);
+  const pending = loading.get(key);
   if (pending) return pending;
 
   const promise = (async () => {
@@ -102,7 +107,7 @@ export async function loadImage(src?: string | null): Promise<HTMLImageElement |
         const img = new Image();
         img.onload = () => {
           if (img.naturalWidth > 0) {
-            cache.set(src, img);
+            cache.set(key, img);
             resolve(img);
           } else {
             resolve(null);
@@ -116,11 +121,11 @@ export async function loadImage(src?: string | null): Promise<HTMLImageElement |
     } catch {
       return null;
     } finally {
-      loading.delete(src);
+      loading.delete(key);
     }
   })();
 
-  loading.set(src, promise);
+  loading.set(key, promise);
   return promise;
 }
 
