@@ -189,7 +189,7 @@ function mergeCharacter(c: Character): Character {
   };
 }
 
-function sanitizeCharacterList(list: Character[]): Character[] {
+function sanitizeCharacterList(list: Character[], appendDefaults = true): Character[] {
   const seen = new Set<string>();
   const result: Character[] = [];
   list.forEach((character) => {
@@ -198,7 +198,10 @@ function sanitizeCharacterList(list: Character[]): Character[] {
     seen.add(merged.id);
     result.push(merged);
   });
-  // Ensure default characters (Maker Girl, Tech Girl, etc.) are present
+  // Ensure default characters (Maker Girl, Tech Girl, etc.) are present.
+  // Skipped for imported projects: their script defines exactly which
+  // characters exist, and injecting defaults would add "mystery" cast members.
+  if (!appendDefaults) return result;
   defaultCharacters.forEach((def) => {
     if (!seen.has(def.id)) {
       seen.add(def.id);
@@ -590,7 +593,7 @@ export function App() {
         ...loaded,
         characters:
           loaded.characters.length > 0
-            ? sanitizeCharacterList(loaded.characters)
+            ? sanitizeCharacterList(loaded.characters, false)
             : defaultCharacters,
       };
       projectRef.current = next;
@@ -1186,28 +1189,18 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // Pull shared characters.json once, without clobbering an open project.
+  // Pull shared characters.json once, but only to seed a brand-new (empty)
+  // project. It must never inject characters into an open/imported project:
+  // stale entries from previous projects appeared as "mystery" cast members.
   useEffect(() => {
     let cancelled = false;
     loadCharactersFromConfig()
       .then((configCharacters) => {
         if (cancelled || !configCharacters || configCharacters.length === 0) return;
-        const sanitized = sanitizeCharacterList(configCharacters);
         const current = projectRef.current;
         if (current.items.length === 0) {
+          const sanitized = sanitizeCharacterList(configCharacters);
           commitProject((previous) => ({ ...previous, characters: sanitized }), false);
-          return;
-        }
-        const ids = new Set(current.characters.map((c) => c.id));
-        const extras = sanitized.filter((c) => !ids.has(c.id));
-        if (extras.length > 0) {
-          commitProject(
-            (previous) => ({
-              ...previous,
-              characters: sanitizeCharacterList([...previous.characters, ...extras]),
-            }),
-            false
-          );
         }
       })
       .catch((err) => console.warn('[App] character config load failed:', err));
