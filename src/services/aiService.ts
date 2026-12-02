@@ -337,7 +337,11 @@ export async function generateFullScript(req: GenerateFullScriptRequest): Promis
     else if (c.name.includes('魔理沙') || c.name.toLowerCase().includes('marisa')) persona = '一人称「私」、語尾は「〜ぜ」「〜だな」「〜なのか？」。活発で探究心旺盛。';
     else if (c.name.includes('Maker') || c.name.includes('つくよみ')) persona = '一人称「私」、礼儀正しく落ち着いた知的な口調。ものづくり・技術解説が好き。';
 
-    const charObj = c as Character;
+    // Character-authored notes (characters/profiles.yaml -> project YAML)
+    // override the name-based heuristics.
+    const charObj = c as Character & { speechStyle?: string; expressionNotes?: Record<string, string> };
+    if (charObj.speechStyle && charObj.speechStyle.trim()) persona = charObj.speechStyle.trim();
+
     const providerTag = charObj.ttsProviderId ? ` [音声合成: ${charObj.ttsProviderId.toUpperCase()}]` : '';
     const exprKeys =
       charObj.avatar?.expressions && Object.keys(charObj.avatar.expressions).length > 0
@@ -345,7 +349,17 @@ export async function generateFullScript(req: GenerateFullScriptRequest): Promis
         : ['default', 'smile', 'shock', 'trouble', 'angry'];
     const exprListStr = Array.from(new Set(exprKeys)).join(', ');
 
-    return `- ${c.name}${providerTag}: ${persona}\n  使用可能な表情 (expression): [${exprListStr}]`;
+    // Per-expression usage notes help the model pick the right face per line.
+    let exprGuide = '';
+    if (charObj.expressionNotes && typeof charObj.expressionNotes === 'object') {
+      const notes = Object.entries(charObj.expressionNotes)
+        .filter(([k, v]) => k && typeof v === 'string' && v.trim())
+        .map(([k, v]) => `    ${k}: ${v.trim()}`)
+        .join('\n');
+      if (notes) exprGuide = `\n  表情の使い分け:\n${notes}`;
+    }
+
+    return `- ${c.name}${providerTag}: ${persona}\n  使用可能な表情 (expression): [${exprListStr}]${exprGuide}`;
   }).join('\n\n');
 
   const hasVideoVision = videoKeyframes.length > 0;
