@@ -967,7 +967,8 @@ function resolveCharacterSprites(
         //  - 'subtle' : slow gentle open/close (~1.6 Hz) between idle and mouth 'a'
         //  - 'vowel'  : follow the actual phoneme vowels (kept for realism fans)
         const mouthStyle = char.mouthStyle ?? 'still';
-        const openSprite = (mouthSprites as Record<string, string>).a;
+        const openKey = char.mouthOpenSprite ?? 'a';
+        const openSprite = (mouthSprites as Record<string, string>)[openKey];
         if (mouthStyle === 'vowel') {
           const vowel = currentVowelAt(charVoice, time - (charVoice?.startTime ?? time));
           const nowMs = time * 1000;
@@ -987,8 +988,9 @@ function resolveCharacterSprites(
               : undefined;
           activeImg = (mouthSprite ? getCachedImage(mouthSprite) : null) || baseIdle;
         } else if (mouthStyle === 'subtle' && openSprite) {
+          const flapHz = char.mouthFlapHz ?? 1.6;
           const t = time - (charVoice?.startTime ?? time);
-          const mouthOpen = Math.sin(t * Math.PI * 2 * 1.6) > -0.15;
+          const mouthOpen = Math.sin(t * Math.PI * 2 * flapHz) > -0.15;
           const sprite = mouthOpen ? openSprite : char.avatar.idle;
           activeImg = (sprite ? getCachedImage(sprite) : null) || baseIdle;
         } else {

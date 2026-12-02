@@ -370,6 +370,14 @@ function normalizeCharacter(raw: unknown, index: number): Character | null {
       rec.mouthStyle === 'still' || rec.mouthStyle === 'subtle' || rec.mouthStyle === 'vowel'
         ? rec.mouthStyle
         : undefined,
+    mouthFlapHz:
+      rec.mouthFlapHz !== undefined && Number.isFinite(Number(rec.mouthFlapHz))
+        ? Math.max(0.2, Math.min(6, Number(rec.mouthFlapHz)))
+        : undefined,
+    mouthOpenSprite:
+      rec.mouthOpenSprite && ['a', 'i', 'u', 'e', 'o'].includes(String(rec.mouthOpenSprite))
+        ? String(rec.mouthOpenSprite)
+        : undefined,
   };
 }
 

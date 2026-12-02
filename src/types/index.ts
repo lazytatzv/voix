@@ -267,8 +267,12 @@ export interface Character {
   /** Outline thickness in 1080p pixels; 0 / undefined disables the outline. */
   edgeWidth?: number;
   /** Mouth animation while speaking: 'still' (hold slightly-open, default),
-   * 'subtle' (slow ~1.6 Hz flap) or 'vowel' (per-phoneme). */
+   * 'subtle' (slow flap) or 'vowel' (per-phoneme). */
   mouthStyle?: 'still' | 'subtle' | 'vowel';
+  /** Flap frequency in Hz for mouthStyle 'subtle' (default 1.6). */
+  mouthFlapHz?: number;
+  /** Which mouth sprite (a/i/u/e/o) to hold for 'still'/'subtle' (default 'a'). */
+  mouthOpenSprite?: string;
 }
 
 export interface VoiceItem extends BaseTimelineItem {
