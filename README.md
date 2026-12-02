@@ -433,6 +433,34 @@ ttsProviders:
 
 ---
 
+## Headless CLI / AI制作パイプライン
+
+GUI を使わず CLI だけで動画を作れる headless レンダラーと、テンプレート×台本の分離パイプラインを備えています。AI に台本を書かせ、細部を人間が確認するワークフロー向けです。
+
+```bash
+# 1) テンプレート(見た目) × 台本(中身) → プロジェクトYAML
+python3 ~/voix-videos/build_dialogue.py \
+  --template ~/voix-videos/templates/whiteboard_yukkuri.yaml \
+  --script   ~/voix-videos/aurora_script.yaml \
+  --out      project.voix.yaml
+
+# 2) 1フレームだけ静止画プレビュー（レイアウト確認が数秒で済む）
+pnpm render:headless project.voix.yaml draft.mp4 --still=30
+
+# 3) 最終レンダー (1080p60 / SRT / チャプター / サムネイル)
+pnpm render:headless project.voix.yaml final.mp4 \
+  --overlay-fps=60 --crf=18 --preset=slow --srt-name=subs --chapters --thumbnail=5
+
+# 4) 別PCに持っていける自己完結バンドルに書き出し
+pnpm pack:project project.voix.yaml ../bundle --include-output=final.mp4
+```
+
+- 詳細ガイド（台本YAMLのスキーマ、自然な台本の書き方、AI向けチェックリスト）は `voix-videos/HEADLESS_GUIDE.md`
+- 音声はセリフ本文からレンダー時に合成（AquesTalk.js ゆっくり声は `~/yukkurier/synth.mjs`、`VOIX_AQUESTALK_DIR` で切替）。バンドルに音声ファイルは不要
+- バンドルの `project.voix.yaml` は相対パスでアセット参照するため、GUI の **Import Project** でそのまま開いて編集できます（人間の編集も AI の再編集も YAML が唯一の真実）
+
+---
+
 ## 開発
 
 ```bash
