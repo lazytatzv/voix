@@ -517,13 +517,23 @@ export const Timeline: React.FC<TimelineProps> = ({
           width,
           backgroundColor: color.bg,
           color: color.text,
-          border: `1px solid ${item.type === 'voice' ? charColor(item.characterId) : color.border}`,
+          border: `1px solid ${
+            item.type === 'voice' && overlappingVoiceIds.has(item.id)
+              ? '#f5b83d'
+              : item.type === 'voice'
+                ? charColor(item.characterId)
+                : color.border
+          }`,
           opacity: item.hidden ? 0.35 : 1,
           ...(rowKind === 'audio'
             ? { top: 4 + lane * AUDIO_LANE_HEIGHT, height: AUDIO_LANE_HEIGHT - 4 }
             : {}),
         }}
         title={`${label}\n${item.startTime.toFixed(2)}s → ${(item.startTime + item.duration).toFixed(2)}s\n${
+          item.type === 'voice' && overlappingVoiceIds.has(item.id)
+            ? '⚠ Overlaps another voice line — resolve via Header ⋯ > Resolve Voice Overlaps\n'
+            : ''
+        }${
           locked
             ? 'Track is locked — unlock it in the track header to edit'
             : 'Drag to move / right edge to resize / double-click to inspect'
@@ -590,6 +600,23 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   /** Audio lane height in px; each extra sub-lane stacks below the first. */
   const AUDIO_LANE_HEIGHT = 30;
+  /** Voice items that overlap another voice line (same-time talk = usually
+   * unintended after drags). Flagged visually; fix via Header > ⋯ > Resolve. */
+  const overlappingVoiceIds = useMemo(() => {
+    const voices = items
+      .filter((item) => item.type === 'voice' && !item.hidden)
+      .sort((a, b) => a.startTime - b.startTime);
+    const bad = new Set<string>();
+    for (let i = 1; i < voices.length; i += 1) {
+      const prevEnd = voices[i - 1].startTime + voices[i - 1].duration;
+      if (voices[i].startTime < prevEnd - 0.01) {
+        bad.add(voices[i - 1].id);
+        bad.add(voices[i].id);
+      }
+    }
+    return bad;
+  }, [items]);
+
   const audioLaneCount = useMemo(() => {
     const audioItems = items.filter((item) => item.type === 'audio');
     // Lane 0 is reserved for BGM; SE/voice-over audio pack into lower lanes

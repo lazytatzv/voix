@@ -1910,6 +1910,42 @@ export function App() {
     }
   }, [commitProject]);
 
+  /** Ripple-shift overlapping voice lines so only one character talks at a
+   * time. Durations are preserved; later lines move to right after the
+   * previous line ends (+20ms). Other tracks are untouched. */
+  const handleResolveVoiceOverlaps = useCallback(() => {
+    const current = projectRef.current;
+    const voices = current.items
+      .filter((item) => item.type === 'voice')
+      .sort((a, b) => a.startTime - b.startTime);
+    let prevEnd = -Infinity;
+    const shifts = new Map<string, number>();
+    for (const item of voices) {
+      const end = item.startTime + item.duration;
+      if (item.startTime < prevEnd - 0.01) {
+        const newStart = Math.max(0, prevEnd + 0.02);
+        shifts.set(item.id, Number(newStart.toFixed(2)));
+        prevEnd = newStart + item.duration;
+      } else {
+        prevEnd = end;
+      }
+    }
+    if (shifts.size === 0) {
+      setToast('No overlapping voice lines — all dialogue is sequential.');
+      return;
+    }
+    commitProject((prev) => ({
+      ...prev,
+      items: prev.items.map((item) => {
+        const start = shifts.get(item.id);
+        return start !== undefined && item.type === 'voice'
+          ? ({ ...item, startTime: start } as typeof item)
+          : item;
+      }),
+    }));
+    setToast(`Resolved overlaps: nudged ${shifts.size} voice line(s) forward (undo: Ctrl+Z)`);
+  }, [commitProject]);
+
   const handleClearSubtitles = useCallback(() => {
     const current = projectRef.current;
     const { totalCount } = countSubtitlesAndDialogue(current.items);
@@ -3277,6 +3313,7 @@ export function App() {
         onImportYmmp={() => void handleImportYmmp()}
         onExportSubtitles={() => void handleExportSubtitles()}
         onClearSubtitles={handleClearSubtitles}
+        onResolveVoiceOverlaps={handleResolveVoiceOverlaps}
         onOpenCharacterSettings={() => setIsCharModalOpen(true)}
         onOpenSettings={() => setIsSettingsModalOpen(true)}
         onOpenProjectSettings={() => setIsProjectSettingsOpen(true)}

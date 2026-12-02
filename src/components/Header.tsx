@@ -20,6 +20,7 @@ import {
   FileJson,
   FileWarning,
   MoreHorizontal,
+  MessageSquare,
   RefreshCw,
   FolderGit2,
   Code2,
@@ -43,6 +44,8 @@ interface HeaderProps {
   onImportYmmp?: () => void;
   onExportSubtitles?: () => void;
   onClearSubtitles?: () => void;
+  /** Ripple-shift voice lines so no two dialogue items overlap. */
+  onResolveVoiceOverlaps?: () => void;
   onOpenAssets?: () => void;
   onOpenCharacterSettings: () => void;
   onOpenSettings?: () => void;
@@ -82,6 +85,7 @@ export const Header: React.FC<HeaderProps> = ({
   onImportYmmp,
   onExportSubtitles,
   onClearSubtitles,
+  onResolveVoiceOverlaps,
   onOpenAssets,
   onOpenCharacterSettings,
   onOpenSettings,
@@ -530,6 +534,26 @@ export const Header: React.FC<HeaderProps> = ({
                     </span>
                     <span className="block mt-0.5 pl-[20px] text-[10px] font-mono text-[#6f7276]">
                       JavaScript & TypeScript live sync
+                    </span>
+                  </button>
+                )}
+                {onResolveVoiceOverlaps && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMoreOpen(false);
+                      onResolveVoiceOverlaps();
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-[#202226] transition border-b border-[#242629]"
+                    title="Push overlapping voice lines apart so only one character talks at a time"
+                  >
+                    <span className="flex items-center gap-2 text-[11px] text-[#e3e3e3]">
+                      <MessageSquare className="w-3 h-3 text-amber-300 flex-shrink-0" />
+                      Resolve Voice Overlaps
+                    </span>
+                    <span className="block mt-0.5 pl-[20px] text-[10px] font-mono text-[#6f7276]">
+                      Ripple-shift dialogue so lines never overlap
                     </span>
                   </button>
                 )}
