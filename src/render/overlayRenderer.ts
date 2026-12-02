@@ -843,6 +843,10 @@ const MIN_VOWEL_HOLD = 0.11;
 /** Long vowels release (mouth closes) slightly before the next one starts. */
 const MOUTH_RELEASE = 0.05;
 
+/** 口パクのパタパタ抑制：キャラクターごとに直前の口パク母音と切り替え時刻を保持 */
+const mouthLatchMap = new Map<string, { vowel: string; switchedAt: number }>();
+const MOUTH_HOLD_MS = 140;
+
 function mouthTimelineFor(voice: VoiceItem | undefined): MouthSegment[] | null {
   const phonemes = voice?.phonemes as Array<{ time: number; vowel: string }> | undefined;
   if (!phonemes || phonemes.length === 0) return null;
@@ -958,7 +962,13 @@ function resolveCharacterSprites(
     );
 
     // Vowel mouth sprites: when configured, talking follows the actual
-    // phoneme vowels (a/i/u/e/o) — no lipFlap flag or speaking pose needed.
+    // phoneme vowels (a/i/u/e/o). A per-character latch holds each mouth for
+    // at least MOUTH_HOLD_MS so the mouth does not flicker per-mora at 60fps.
+    const MOUTH_HOLD_MS = 140;
+    const mouthLatchMap = new Map<string, { vowel: string; switchedAt: number }>();
+    const mouthLatch = (id: string): { vowel: string; switchedAt: number } | undefined =>
+      mouthLatchMap.get(id);
+
     const mouthSprites = char.avatar.mouths ?? {};
     const hasMouthSprites = Object.values(mouthSprites).some(Boolean);
 
@@ -968,7 +978,18 @@ function resolveCharacterSprites(
         activeImg = exprImg;
       } else if (hasMouthSprites) {
         const vowel = currentVowelAt(charVoice, time - (charVoice?.startTime ?? time));
-        activeImg = (vowel ? getCachedImage(mouthSprites[vowel]) : null) || baseIdle;
+        const nowMs = time * 1000;
+        const latched = mouthLatchMap.get(char.id);
+        let targetVowel: string | null = null;
+        if (latched && vowel && latched.vowel === vowel) {
+          targetVowel = latched.vowel;
+        } else if (latched && vowel && nowMs - latched.switchedAt < MOUTH_HOLD_MS) {
+          targetVowel = latched.vowel;
+        } else if (vowel) {
+          mouthLatchMap.set(char.id, { vowel, switchedAt: nowMs });
+          targetVowel = vowel;
+        }
+        activeImg = (targetVowel ? getCachedImage(mouthSprites[targetVowel]) : null) || baseIdle;
       } else if (speakingImg) {
         if (isPlaying && allowLipFlap) {
           const isMouthOpen = currentVowelAt(charVoice, time - charVoice.startTime) !== null;
