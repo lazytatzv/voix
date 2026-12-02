@@ -80,7 +80,6 @@ import {
 } from './utils/projectYaml';
 import { loadCharactersFromConfig, loadSettingsFromConfig, saveCharactersToConfig } from './services/configService';
 import { setProjectBaseDir, clearResolvedImageCache } from './utils/imageUtils';
-import { clearImageCache } from './render/imageCache';
 import { describeYmmpImport, openYmmpProject, readYmmpPath } from './services/ymmpImport';
 import { auditProjectAssets, describeMissingAssets } from './services/assetAudit';
 import { replaceProjectAssetPath } from './utils/projectAssets';
