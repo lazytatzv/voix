@@ -924,18 +924,7 @@ function resolveCharacterSprites(
     if (charsInSlot.length === 0) return;
 
     const speakingChar = charsInSlot.find((c) => c.id === activeVoice?.characterId);
-    const lastVoice = voices
-      .filter(
-        (v) =>
-          v.startTime <= time &&
-          charsInSlot.some((c) => c.id === v.characterId) &&
-          (!activeVoice || v.id !== activeVoice.id)
-      )
-      .sort((a, b) => b.startTime - a.startTime)[0];
-    const remembered = lastVoice
-      ? charsInSlot.find((c) => c.id === lastVoice.characterId)
-      : undefined;
-    const char = speakingChar || remembered || charsInSlot[0];
+    const char = speakingChar || charsInSlot[0];
     if (!char) return;
 
     const charVoice = voices
