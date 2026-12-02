@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 
 // メモリ内 Data URL キャッシュ (ディスク読み込みを最小限に抑え瞬時描画)
+// キャッシュキーは "projectBaseDir|filePath" でプロジェクトを跨いだ古い画像の混入を防ぐ
 const resolvedCache = new Map<string, string>();
 
 /**
@@ -15,6 +16,11 @@ export function setProjectBaseDir(dir: string | null): void {
 
 export function getProjectBaseDir(): string | null {
   return projectBaseDir;
+}
+
+/** キャッシュキーを生成 (プロジェクトを跨いだ画像の混入を防ぐ) */
+function cacheKey(pathOrUrl: string): string {
+  return `${projectBaseDir ?? ''}|${pathOrUrl}`;
 }
 
 /** Resolve project-relative paths (imported bundles) to an absolute path. */
@@ -47,8 +53,8 @@ export function toAssetUrl(filePathOrUrl: string): string {
   }
 
   // メモリキャッシュにあれば即座に返却
-  if (resolvedCache.has(filePathOrUrl)) {
-    return resolvedCache.get(filePathOrUrl)!;
+  if (resolvedCache.has(cacheKey(filePathOrUrl))) {
+    return resolvedCache.get(cacheKey(filePathOrUrl))!;
   }
 
   // asset:// 形式ならそのまま返す
@@ -56,7 +62,9 @@ export function toAssetUrl(filePathOrUrl: string): string {
     return filePathOrUrl;
   }
 
-  return convertFileSrc(resolveProjectPath(filePathOrUrl));
+  const resolved = convertFileSrc(resolveProjectPath(filePathOrUrl));
+  resolvedCache.set(cacheKey(filePathOrUrl), resolved);
+  return resolved;
 }
 
 /**
@@ -74,8 +82,9 @@ export async function resolveImageToDataUrl(filePathOrUrl: string): Promise<stri
     return filePathOrUrl;
   }
 
-  if (resolvedCache.has(filePathOrUrl)) {
-    return resolvedCache.get(filePathOrUrl)!;
+  const key = cacheKey(filePathOrUrl);
+  if (resolvedCache.has(key)) {
+    return resolvedCache.get(key)!;
   }
 
   try {
@@ -87,8 +96,7 @@ export async function resolveImageToDataUrl(filePathOrUrl: string): Promise<stri
     }
 
     const dataUrl = await invoke<string>('read_file_data_url', { filePath: cleanPath });
-    resolvedCache.set(filePathOrUrl, dataUrl);
-    resolvedCache.set(cleanPath, dataUrl);
+    resolvedCache.set(key, dataUrl);
     return dataUrl;
   } catch (err) {
     console.warn('read_file_data_url fallback:', err);
