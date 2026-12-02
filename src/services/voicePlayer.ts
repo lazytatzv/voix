@@ -140,7 +140,7 @@ export class VoiceAudioPlayer {
     sourceNode.buffer = buffer;
 
     const gainNode = ctx.createGain();
-    const requestedVolume = Math.max(0, Math.min(2, volume));
+    const requestedVolume = Math.max(0, Math.min(2, volume)) * this.masterVolume;
     const targetVolume = this.isMuted ? 0 : requestedVolume;
 
     gainNode.gain.setValueAtTime(fadeIn > 0 ? 0 : targetVolume, now);
@@ -252,6 +252,26 @@ export class VoiceAudioPlayer {
         this.applyGainEnvelope(voice, muted);
       }
     }
+  }
+
+  /**
+   * App-level master volume (0 - 3, default 1). Multiplied into every voice
+   * gain so the preview can be boosted beyond the per-line volume. Persisted
+   * by callers (localStorage); here it just scales.
+   */
+  private masterVolume = 1;
+
+  public setMasterVolume(v: number): void {
+    this.masterVolume = Math.max(0, Math.min(3, Number.isFinite(v) ? v : 1));
+    if (this.ctx && this.ctx.state === 'running') {
+      for (const voice of this.activeVoices.values()) {
+        this.applyGainEnvelope(voice, this.isMuted);
+      }
+    }
+  }
+
+  public getMasterVolume(): number {
+    return this.masterVolume;
   }
 
   /**

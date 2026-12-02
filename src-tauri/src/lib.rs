@@ -781,6 +781,76 @@ fn file_exists(path: String) -> bool {
     std::path::Path::new(&expand_tilde(path.trim())).exists()
 }
 
+/// Download a remote media file (image / audio) into the app cache and return
+/// the local path. Used by drag & drop and paste of http(s) URLs so assets
+/// grabbed from the web land in the project in one gesture.
+#[tauri::command]
+fn download_to_cache(url: String) -> Result<String, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err(format!("Unsupported URL scheme: {}", trimmed));
+    }
+
+    // Derive a safe filename from the URL path (fall back to a hash).
+    let parsed = url::Url::parse(trimmed).map_err(|e| format!("Invalid URL: {e}"))?;
+    let last_seg = parsed
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .unwrap_or("")
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let safe_name: String = last_seg
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let ext = std::path::Path::new(&safe_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{}", e.to_lowercase()))
+        .unwrap_or_default();
+    let name = if safe_name.is_empty() || ext.is_empty() {
+        let hash = md5_hex(trimmed.as_bytes());
+        format!("download_{hash}{ext}")
+    } else {
+        safe_name
+    };
+
+    let dir = get_voix_cache_dir().join("downloads");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(&name);
+    // Avoid re-downloading identical URLs.
+    if dest.exists() {
+        return Ok(dest.to_string_lossy().to_string());
+    }
+
+    let response = ureq::get(trimmed)
+        .timeout(std::time::Duration::from_secs(60))
+        .call()
+        .map_err(|e| format!("Download failed: {e}"))?;
+    let mut reader = response.into_reader();
+    let mut file = fs::File::create(&dest).map_err(|e| e.to_string())?;
+    std::io::copy(&mut reader, &mut file).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+fn md5_hex(data: &[u8]) -> String {
+    // Small inline FNV-1a hash; only used to synthesize a unique filename.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in data {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
 #[tauri::command]
 fn save_audio_cache(key: String, data_base64: String) -> Result<String, String> {
     let dir = get_voix_cache_dir().join("audio");
@@ -1990,6 +2060,7 @@ pub fn run() {
             write_binary_file,
             read_binary_base64,
             file_exists,
+            download_to_cache,
             save_audio_cache,
             load_audio_cache,
             clear_audio_cache,

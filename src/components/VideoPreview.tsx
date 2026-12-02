@@ -27,6 +27,7 @@ import { MediaInfo } from '../services/mediaProbe';
 import { isTauriRuntime } from '../services/audioCache';
 import { collectVoiceIntervals, DEFAULT_DUCKING, duckingGainAt } from '../utils/audioDucking';
 import { isTrackMuted, isTrackVisible } from '../utils/tracks';
+import { voiceAudioPlayer } from '../services/voicePlayer';
 
 interface VideoPreviewProps {
   videoSrc: string | null;
@@ -47,6 +48,8 @@ interface VideoPreviewProps {
   showTerminal?: boolean;
   /** Background video volume from project settings (0 - 2). */
   videoVolume?: number;
+  /** Preview master volume; change triggers re-applying element volumes. */
+  masterVolume?: number;
   /** Automatic BGM ducking under voice lines. */
   ducking?: DuckingSettings;
   /** Persist a dragged tachie position in project coordinates. */
@@ -157,6 +160,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   tracks,
   showTerminal = true,
   videoVolume = 1,
+  masterVolume = 1,
   ducking,
   onCharacterMove,
   onCharacterScale,
@@ -406,9 +410,9 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    video.volume = Math.max(0, Math.min(1, videoVolume));
+    video.volume = Math.max(0, Math.min(1, videoVolume * voiceAudioPlayer.getMasterVolume()));
     video.playbackRate = Math.max(0.25, Math.min(4, videoSpeed));
-  }, [videoVolume, videoSpeed, videoSrc]);
+  }, [videoVolume, videoSpeed, videoSrc, masterVolume]);
 
   useEffect(() => {
     if (previewAudioRef.current) previewAudioRef.current.muted = isMuted;
@@ -1199,7 +1203,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
           : 1;
         audio.volume = Math.max(
           0,
-          Math.min(1, (item.volume ?? 1) * fadeGain * duckGain)
+          Math.min(1, (item.volume ?? 1) * fadeGain * duckGain * voiceAudioPlayer.getMasterVolume())
         );
         if (isPlayingRef.current && active && tracks?.find((t) => t.id === 'audio')?.muted !== true) {
           const speed = Math.max(0.25, Math.min(4, item.speed ?? 1));

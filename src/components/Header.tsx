@@ -5,6 +5,7 @@ import {
   PlaySquare,
   Video,
   Layers,
+  Volume2,
   Settings,
   Settings2,
   User,
@@ -25,6 +26,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-dialog';
+import { voiceAudioPlayer } from '../services/voicePlayer';
 
 export interface RecentProjectEntry {
   path: string;
@@ -53,6 +55,9 @@ interface HeaderProps {
   hasVideo: boolean;
   itemCount: number;
   isTranscribing: boolean;
+  /** Preview master volume (0-3), applied to voice/BGM/SE playback. */
+  masterVolume?: number;
+  onMasterVolumeChange?: (v: number) => void;
   onSaveProject?: () => void;
   onSaveProjectAs?: () => void;
   onOpenProject?: () => void;
@@ -89,6 +94,8 @@ export const Header: React.FC<HeaderProps> = ({
   hasVideo,
   itemCount,
   isTranscribing,
+  masterVolume = 1,
+  onMasterVolumeChange,
   onSaveProject,
   onSaveProjectAs,
   onOpenProject,
@@ -603,6 +610,31 @@ export const Header: React.FC<HeaderProps> = ({
             <Settings className="w-3.5 h-3.5" />
           </button>
         )}
+
+        {/* Preview master volume: boosts voice playback beyond per-line gain.
+            Render/export loudness is unaffected (use loudness normalization). */}
+        <div
+          className="flex items-center gap-1 px-1.5 py-1 rounded-sm bg-[#151619] border border-[#282a2e]"
+          title="Preview master volume (voice/BGM/SE playback only)"
+        >
+          <Volume2 className="w-3.5 h-3.5 text-[#a8aaa8]" />
+          <input
+            type="range"
+            min={0}
+            max={3}
+            step={0.05}
+            value={masterVolume}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              voiceAudioPlayer.setMasterVolume(v);
+              onMasterVolumeChange?.(v);
+            }}
+            className="w-16 h-1 accent-[#8ab4f8] cursor-pointer"
+          />
+          <span className="text-[10px] font-mono text-[#8e918f] w-8 text-right">
+            {Math.round(masterVolume * 100)}%
+          </span>
+        </div>
 
         <button
           type="button"

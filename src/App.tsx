@@ -326,6 +326,17 @@ export function App() {
   const [activeWatchPath, setActiveWatchPath] = useState<string | null>(null);
   const unlistenWatcherRef = useRef<(() => void) | null>(null);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  /** Preview master volume (0-3). Voices use a WebAudio gain (can exceed 1);
+   * BGM/SE <audio> elements are capped at 1 by the browser. */
+  const [masterVolume, setMasterVolume] = useState(() => {
+    const v = Number(localStorage.getItem('masterVolume'));
+    return Number.isFinite(v) && v > 0 ? v : 1;
+  });
+
+  useEffect(() => {
+    localStorage.setItem('masterVolume', String(masterVolume));
+    voiceAudioPlayer.setMasterVolume(masterVolume);
+  }, [masterVolume]);
   const [isGeneratingAiVideo, setIsGeneratingAiVideo] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [terminalOverlayEnabled, setTerminalOverlayEnabled] = useState(true);
@@ -2865,9 +2876,35 @@ export function App() {
   /* ------------------------------------------------------------------ */
 
   const dropHandlerRef = useRef<(paths: string[]) => void>(() => {});
+
+  /** Download a http(s) URL asset (image/audio) and add it to the timeline. */
+  const addMediaFromUrl = useCallback(async (url: string) => {
+    try {
+      const path = await invoke<string>('download_to_cache', { url: url.trim() });
+      const ext = fileExtension(path);
+      if (AUDIO_EXTENSIONS.includes(ext)) {
+        await addAudioFromPath(path);
+      } else if (IMAGE_EXTENSIONS.includes(ext)) {
+        await addImageFromPath(path);
+      } else {
+        // Unknown extension: sniff the first bytes via binary read is
+        // overkill; assume image (the common case for web grabs).
+        await addImageFromPath(path);
+      }
+      setToast(`Downloaded: ${path.split('/').pop()}`);
+    } catch (err) {
+      setToast(`Download failed: ${String(err)}`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   dropHandlerRef.current = (paths: string[]) => {
     if (paths.length === 0) return;
     let filePath = paths[0].trim();
+    if (/^https?:\/\//i.test(filePath)) {
+      void addMediaFromUrl(filePath);
+      return;
+    }
     if (filePath.startsWith('file://')) {
       try {
         filePath = decodeURIComponent(new URL(filePath).pathname);
@@ -2933,6 +2970,24 @@ export function App() {
     }
     return () => unlisten?.();
   }, []);
+
+  // Paste a web URL (image/audio) anywhere in the app to download it into
+  // the timeline. Text/image clipboard content used elsewhere is untouched
+  // (inputs keep their native paste; we only act on bare http(s) URLs).
+  useEffect(() => {
+    const handlePaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      const text = event.clipboardData?.getData('text/plain')?.trim();
+      if (text && /^https?:\/\/\S+$/i.test(text)) {
+        void addMediaFromUrl(text);
+      }
+    };
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [addMediaFromUrl]);
 
   /* ------------------------------------------------------------------ */
   /* Keyboard shortcuts                                                  */
@@ -3234,6 +3289,8 @@ export function App() {
         hasVideo={Boolean(videoSrc)}
         itemCount={project.items.length}
         isTranscribing={isTranscribing}
+        masterVolume={masterVolume}
+        onMasterVolumeChange={setMasterVolume}
         onSaveProject={() => void handleSaveProject(false)}
         onSaveProjectAs={() => void handleSaveProject(true)}
         onOpenProject={() => void handleOpenProject()}
@@ -3268,6 +3325,7 @@ export function App() {
             tracks={tracks}
             showTerminal={terminalOverlayEnabled}
             videoVolume={project.timeline.videoVolume ?? 1}
+            masterVolume={masterVolume}
             ducking={project.timeline.ducking}
             onReloadVideo={handleReloadVideo}
             onPickVideo={() => void handlePickVideoNative()}
