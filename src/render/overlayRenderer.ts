@@ -964,11 +964,6 @@ function resolveCharacterSprites(
     // Vowel mouth sprites: when configured, talking follows the actual
     // phoneme vowels (a/i/u/e/o). A per-character latch holds each mouth for
     // at least MOUTH_HOLD_MS so the mouth does not flicker per-mora at 60fps.
-    const MOUTH_HOLD_MS = 140;
-    const mouthLatchMap = new Map<string, { vowel: string; switchedAt: number }>();
-    const mouthLatch = (id: string): { vowel: string; switchedAt: number } | undefined =>
-      mouthLatchMap.get(id);
-
     const mouthSprites = char.avatar.mouths ?? {};
     const hasMouthSprites = Object.values(mouthSprites).some(Boolean);
 
@@ -989,7 +984,11 @@ function resolveCharacterSprites(
           mouthLatchMap.set(char.id, { vowel, switchedAt: nowMs });
           targetVowel = vowel;
         }
-        activeImg = (targetVowel ? getCachedImage(mouthSprites[targetVowel]) : null) || baseIdle;
+        const mouthSprite =
+          targetVowel && hasMouthSprites
+            ? (mouthSprites as Record<string, string>)[targetVowel]
+            : undefined;
+        activeImg = (mouthSprite ? getCachedImage(mouthSprite) : null) || baseIdle;
       } else if (speakingImg) {
         if (isPlaying && allowLipFlap) {
           const isMouthOpen = currentVowelAt(charVoice, time - charVoice.startTime) !== null;
