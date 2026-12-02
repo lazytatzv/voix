@@ -79,7 +79,7 @@ import {
   projectFromYaml,
 } from './utils/projectYaml';
 import { loadCharactersFromConfig, loadSettingsFromConfig, saveCharactersToConfig } from './services/configService';
-import { setProjectBaseDir } from './utils/imageUtils';
+import { setProjectBaseDir, clearResolvedImageCache } from './utils/imageUtils';
 import { describeYmmpImport, openYmmpProject, readYmmpPath } from './services/ymmpImport';
 import { auditProjectAssets, describeMissingAssets } from './services/assetAudit';
 import { replaceProjectAssetPath } from './utils/projectAssets';
@@ -583,6 +583,8 @@ export function App() {
     (loaded: VoixProject, path: string | null) => {
       // Bundles store assets relative to the project file — resolve them there.
       setProjectBaseDir(path ? path.slice(0, Math.max(0, path.lastIndexOf('/'))) || null : null);
+      // Switching projects must not serve stale image data URLs from the previous project.
+      clearResolvedImageCache();
       const next: VoixProject = {
         ...loaded,
         characters:
