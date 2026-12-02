@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ZoomIn,
   ZoomOut,
@@ -456,7 +456,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     return () => container.removeEventListener('wheel', handleWheel);
   }, [pxPerSecond, minZoom, maxZoom]);
 
-  const renderItem = (item: TimelineItem, rowKind: TrackKind) => {
+  const renderItem = (item: TimelineItem, rowKind: TrackKind, lane = 0) => {
     const left = timeToX(item.startTime);
     const width = Math.max(timeToX(item.duration), 18);
     const color = ITEM_COLORS[item.type];
@@ -499,7 +499,9 @@ export const Timeline: React.FC<TimelineProps> = ({
         }}
         onMouseEnter={() => setHoveredItemId(item.id)}
         onMouseLeave={() => setHoveredItemId(null)}
-        className={`group absolute top-1 bottom-1 rounded-[2px] flex items-center px-1.5 text-xs select-none overflow-hidden ${
+        className={`group absolute rounded-[2px] flex items-center px-1.5 text-xs select-none overflow-hidden ${
+          rowKind === 'audio' ? '' : 'top-1 bottom-1'
+        } ${
           locked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'
         } ${
           isDragging
@@ -517,6 +519,9 @@ export const Timeline: React.FC<TimelineProps> = ({
           color: color.text,
           border: `1px solid ${item.type === 'voice' ? charColor(item.characterId) : color.border}`,
           opacity: item.hidden ? 0.35 : 1,
+          ...(rowKind === 'audio'
+            ? { top: 4 + lane * AUDIO_LANE_HEIGHT, height: AUDIO_LANE_HEIGHT - 4 }
+            : {}),
         }}
         title={`${label}\n${item.startTime.toFixed(2)}s → ${(item.startTime + item.duration).toFixed(2)}s\n${
           locked
@@ -581,6 +586,68 @@ export const Timeline: React.FC<TimelineProps> = ({
     if (kind === 'audio') return items.filter((item) => item.type === 'audio');
     if (kind === 'video') return items.filter((item) => item.type === 'video');
     return [];
+  };
+
+  /** Audio lane height in px; each extra sub-lane stacks below the first. */
+  const AUDIO_LANE_HEIGHT = 30;
+  const audioLaneCount = useMemo(() => {
+    const audioItems = items.filter((item) => item.type === 'audio');
+    // Lane 0 is reserved for BGM; SE/voice-over audio pack into lower lanes
+    // greedily so overlapping clips never draw on top of each other.
+    const laneEnds: number[] = [0];
+    let lanes = 1;
+    for (const item of [...audioItems].sort((a, b) => a.startTime - b.startTime)) {
+      if (item.type !== 'audio') continue;
+      if (item.isBgm) {
+        laneEnds[0] = item.startTime + item.duration;
+        continue;
+      }
+      let placed = false;
+      for (let i = 1; i < laneEnds.length; i += 1) {
+        if (item.startTime >= laneEnds[i] - 0.001) {
+          laneEnds[i] = item.startTime + item.duration;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        laneEnds.push(item.startTime + item.duration);
+        lanes = Math.max(lanes, laneEnds.length);
+      }
+    }
+    return lanes;
+  }, [items]);
+
+  const rowHeight = (kind: TrackKind): number =>
+    kind === 'audio' ? Math.max(38, audioLaneCount * AUDIO_LANE_HEIGHT + 8) : (ROWS.find((r) => r.kind === kind)?.height ?? 38);
+
+  /** Sub-lane index for an audio item so overlapping clips stack instead of overlap. */
+  const audioLaneOf = (item: TimelineItem): number => {
+    if (item.type !== 'audio') return 0;
+    if (item.isBgm) return 0;
+    const audioItems = items.filter((i) => i.type === 'audio');
+    const laneEnds: number[] = [0];
+    for (const other of [...audioItems].sort((a, b) => a.startTime - b.startTime)) {
+      if (other.type !== 'audio') continue;
+      if (other.isBgm) {
+        laneEnds[0] = other.startTime + other.duration;
+        continue;
+      }
+      let placed = false;
+      for (let i = 1; i < laneEnds.length; i += 1) {
+        if (other.startTime >= laneEnds[i] - 0.001) {
+          laneEnds[i] = other.startTime + other.duration;
+          if (other.id === item.id) return i;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        laneEnds.push(other.startTime + other.duration);
+        if (other.id === item.id) return laneEnds.length - 1;
+      }
+    }
+    return 0;
   };
 
   return (
@@ -829,7 +896,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                   className={`border-b border-[#222426] px-1.5 flex items-center gap-1 text-[11px] font-mono text-[#c4c7c5] ${
                     dimmed ? 'opacity-55' : ''
                   }`}
-                  style={{ height: row.height }}
+                  style={{ height: rowHeight(row.kind) }}
                 >
                   <Icon className="w-3 h-3 text-[#8e918f] flex-shrink-0" />
                   <span className="truncate flex-1 min-w-0 text-[10px]">{row.label}</span>
@@ -946,7 +1013,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               <div
                 key={row.kind}
                 className="border-b border-[#1d1f22] relative"
-                style={{ height: row.height }}
+                style={{ height: rowHeight(row.kind) }}
                 onMouseDown={beginScrub}
               >
                 {row.kind === 'video' && (() => {
@@ -993,7 +1060,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                   })
                   .map((item) => (
                     <React.Fragment key={`${row.kind}_${item.id}`}>
-                      {renderItem(item, row.kind)}
+                      {renderItem(item, row.kind, row.kind === 'audio' ? audioLaneOf(item) : 0)}
                     </React.Fragment>
                   ))}
               </div>

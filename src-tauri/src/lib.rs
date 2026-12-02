@@ -777,7 +777,8 @@ fn read_binary_base64(path: String) -> Result<String, String> {
 
 #[tauri::command]
 fn file_exists(path: String) -> bool {
-    std::path::Path::new(&path).exists()
+    // Expand a leading ~ so checks like "~/yukkurier/synth.mjs" work.
+    std::path::Path::new(&expand_tilde(path.trim())).exists()
 }
 
 #[tauri::command]
