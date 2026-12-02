@@ -262,6 +262,10 @@ export interface Character {
   idleMotionAmount?: number;
   /** Idle motion speed in cycles per second (default 0.65). */
   idleMotionSpeed?: number;
+  /** Outline color drawn behind the standing sprite (default none). */
+  edgeColor?: string;
+  /** Outline thickness in 1080p pixels; 0 / undefined disables the outline. */
+  edgeWidth?: number;
 }
 
 export interface VoiceItem extends BaseTimelineItem {

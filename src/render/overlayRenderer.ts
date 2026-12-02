@@ -1153,6 +1153,36 @@ export function getCharacterLayouts(options: OverlayRenderOptions): CharacterLay
   });
 }
 
+/** Cache of white-tinted silhouettes used to draw a solid outline behind sprites. */
+const silhouetteCache = new WeakMap<
+  HTMLImageElement,
+  Map<string, HTMLCanvasElement>
+>();
+
+function getSilhouetteCanvas(img: HTMLImageElement, color: string): HTMLCanvasElement | null {
+  if (!img.naturalWidth || !img.naturalHeight) return null;
+  let byColor = silhouetteCache.get(img);
+  if (!byColor) {
+    byColor = new Map();
+    silhouetteCache.set(img, byColor);
+  }
+  const hit = byColor.get(color);
+  if (hit) return hit;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const cctx = canvas.getContext('2d');
+  if (!cctx) return null;
+  cctx.drawImage(img, 0, 0);
+  // Keep only the alpha of the sprite, filled with the outline color.
+  cctx.globalCompositeOperation = 'source-in';
+  cctx.fillStyle = color;
+  cctx.fillRect(0, 0, canvas.width, canvas.height);
+  byColor.set(color, canvas);
+  return canvas;
+}
+
 function drawCharacters(
   ctx: CanvasRenderingContext2D,
   options: OverlayRenderOptions,
@@ -1197,12 +1227,34 @@ function drawCharacters(
       ctx.translate(-anchorX, -anchorY);
     }
 
+    // Solid colored outline ("白縁") behind the sprite: the silhouette is
+    // stamped along two rings so the band stays continuous at any thickness.
+    const edgeWidth = sprite.character.edgeWidth ?? 0;
+    const edgeColor = sprite.character.edgeColor || '#ffffff';
+    const drawSprite = (x: number, y: number, w: number, h: number) => {
+      if (edgeWidth > 0) {
+        const sil = getSilhouetteCanvas(activeImg, edgeColor);
+        if (sil) {
+          const steps = 16;
+          for (let i = 0; i < steps; i += 1) {
+            const angle = (i / steps) * Math.PI * 2;
+            ctx.drawImage(sil, x + Math.cos(angle) * edgeWidth, y + Math.sin(angle) * edgeWidth, w, h);
+          }
+          for (let i = 0; i < steps; i += 1) {
+            const angle = ((i + 0.5) / steps) * Math.PI * 2;
+            ctx.drawImage(sil, x + Math.cos(angle) * edgeWidth * 0.5, y + Math.sin(angle) * edgeWidth * 0.5, w, h);
+          }
+        }
+      }
+      ctx.drawImage(activeImg, x, y, w, h);
+    };
+
     if (layout.flipped) {
       ctx.translate(drawX + drawWidth, 0);
       ctx.scale(-1, 1);
-      ctx.drawImage(activeImg, 0, drawY, drawWidth, drawHeight);
+      drawSprite(0, drawY, drawWidth, drawHeight);
     } else {
-      ctx.drawImage(activeImg, drawX, drawY, drawWidth, drawHeight);
+      drawSprite(drawX, drawY, drawWidth, drawHeight);
     }
     ctx.restore();
   });

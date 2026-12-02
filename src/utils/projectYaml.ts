@@ -361,6 +361,11 @@ function normalizeCharacter(raw: unknown, index: number): Character | null {
       rec.idleMotionSpeed !== undefined && Number.isFinite(Number(rec.idleMotionSpeed))
         ? Math.max(0.05, Math.min(4, Number(rec.idleMotionSpeed)))
         : undefined,
+    edgeColor: rec.edgeColor ? String(rec.edgeColor) : undefined,
+    edgeWidth:
+      rec.edgeWidth !== undefined && Number.isFinite(Number(rec.edgeWidth))
+        ? Math.max(0, Math.min(80, Number(rec.edgeWidth)))
+        : undefined,
   };
 }
 
