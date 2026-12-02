@@ -107,6 +107,7 @@ pnpm render:headless video.voix.yaml out.mp3 --audio-only
 - 相対パスの素材はプロジェクトファイルの位置から解決し、`/characters/...` はVoix同梱素材から読み込みます。
 - 合成音声と音素はプロジェクト横の `.voix-cache/` に保存され、構図だけを変えた再レンダリングでは再合成しません。セリフ・話者・話速などを変えると別キーで再合成されます。
 - 同梱の Zen Kaku Gothic New（OFL）を自動登録します。`VOIX_FONTS_DIR` でフォントディレクトリを指定することもできます。
+- `--thumbnail=秒` は背景動画があるプロジェクトでも、FFmpegでその時刻の背景フレームを抽出して立ち絵・字幕と合成します。
 - `pnpm typecheck:headless` でCLIと、そこから参照される本体レンダラーの型検査を単独実行できます。
 
 ---

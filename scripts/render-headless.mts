@@ -69,6 +69,52 @@ function probeHasAudio(filePath: string): boolean {
   return result.status === 0 && result.stdout.includes('audio');
 }
 
+function probeDuration(filePath: string): number | null {
+  const result = spawnSync(
+    'ffprobe',
+    ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', filePath],
+    { encoding: 'utf8' }
+  );
+  const value = Number(result.stdout.trim());
+  return result.status === 0 && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * Extract one background-video frame for the still thumbnail, matching the
+ * export's fit/crop behaviour. Returns false when FFmpeg cannot decode it.
+ */
+function extractVideoFrame(
+  filePath: string,
+  time: number,
+  width: number,
+  height: number,
+  fit: string,
+  outPath: string
+): boolean {
+  const fitChain = fit === 'cover'
+    ? `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`
+    : fit === 'stretch'
+      ? `scale=${width}:${height}`
+      : `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`;
+  const result = spawnSync(
+    'ffmpeg',
+    [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-ss', Math.max(0, time).toFixed(3),
+      '-i', filePath,
+      '-frames:v', '1',
+      '-vf', `${fitChain},setsar=1`,
+      outPath,
+    ],
+    { encoding: 'utf8' }
+  );
+  if (result.status !== 0) {
+    log(`WARNING: could not extract background frame: ${result.stderr.trim()}`);
+    return false;
+  }
+  return fs.existsSync(outPath);
+}
+
 /** Map an app asset reference to a real file path on disk. */
 function assetToFilePath(src: string, projectDir: string): string {
   const expanded = expandHome(src);
@@ -610,12 +656,13 @@ async function main(): Promise<void> {
     log(`Chapters: ${chaptersPath}`);
   }
   if (options.thumbnail !== undefined) {
+    const thumbTime = Math.min(duration - 0.001, options.thumbnail);
     const overlayCanvas = createCanvas(width, height);
     const overlayCtx = overlayCanvas.getContext('2d');
     drawOverlayFrame(overlayCtx as unknown as CanvasRenderingContext2D, {
       width,
       height,
-      time: Math.min(duration - 0.001, options.thumbnail),
+      time: thumbTime,
       characters: project.characters,
       items: project.items as TimelineItem[],
       tracks: project.tracks,
@@ -626,11 +673,32 @@ async function main(): Promise<void> {
       duration,
     });
     // drawOverlayFrame intentionally clears its target for transparent video
-    // overlays. Composite that separate layer over the solid thumbnail background.
+    // overlays. Rebuild the real background underneath it: a decoded frame for
+    // video projects, or the project colour for still-only projects.
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = project.timeline.backgroundColor || '#0f0f11';
-    ctx.fillRect(0, 0, width, height);
+    let drewBackground = false;
+    if (bgPath && fs.existsSync(bgPath)) {
+      const bgDuration = probeDuration(bgPath);
+      const sourceTime = Math.max(0, project.timeline.videoOffset ?? 0) + thumbTime * videoSpeed;
+      const seekTime = bgDuration ? sourceTime % bgDuration : sourceTime;
+      const framePath = path.join(os.tmpdir(), `voix-thumb-${process.pid}-${Date.now()}.png`);
+      try {
+        if (extractVideoFrame(bgPath, seekTime, width, height, project.timeline.videoFit ?? 'contain', framePath)) {
+          const frame = await loadImage(fileToDataUrl(framePath));
+          if (frame) {
+            ctx.drawImage(frame as unknown as NapiImage, 0, 0, width, height);
+            drewBackground = true;
+          }
+        }
+      } finally {
+        fs.rmSync(framePath, { force: true });
+      }
+    }
+    if (!drewBackground) {
+      ctx.fillStyle = project.timeline.backgroundColor || '#0f0f11';
+      ctx.fillRect(0, 0, width, height);
+    }
     ctx.drawImage(overlayCanvas, 0, 0);
     const thumbPath = outputPath.replace(/\.[^.]+$/, '_thumbnail.png');
     fs.writeFileSync(thumbPath, canvas.toBuffer('image/png'));
