@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "render:headless": "tsx scripts/render-headless.mts",
+    "pack:project": "tsx scripts/pack-project.mts",
     "typecheck:headless": "tsc -p scripts/tsconfig.json"
   },
   "dependencies": {
