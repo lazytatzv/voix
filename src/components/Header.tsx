@@ -220,7 +220,7 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={onOpenProject}
               className="p-1 rounded hover:bg-[#222427] text-[#8e918f] hover:text-[#c4c7c5] transition"
-              title="Open Project (Ctrl+O)"
+              title="Import Project (Ctrl+O) — open a .voix.yaml or a packed bundle (assets resolved relative to the file)"
             >
               <FolderOpen className="w-3.5 h-3.5" />
             </button>

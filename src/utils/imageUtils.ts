@@ -3,6 +3,30 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 // メモリ内 Data URL キャッシュ (ディスク読み込みを最小限に抑え瞬時描画)
 const resolvedCache = new Map<string, string>();
 
+/**
+ * Base directory of the currently open project. Relative asset paths in a
+ * project YAML (e.g. imported bundles: `assets/foo.png`) resolve against it.
+ */
+let projectBaseDir: string | null = null;
+
+export function setProjectBaseDir(dir: string | null): void {
+  projectBaseDir = dir;
+}
+
+export function getProjectBaseDir(): string | null {
+  return projectBaseDir;
+}
+
+/** Resolve project-relative paths (imported bundles) to an absolute path. */
+export function resolveProjectPath(pathOrUrl: string): string {
+  if (!pathOrUrl) return pathOrUrl;
+  if (pathOrUrl.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(pathOrUrl)) return pathOrUrl;
+  if (projectBaseDir) {
+    return `${projectBaseDir.replace(/\/+$/, '')}/${pathOrUrl.replace(/^\/+/, '')}`;
+  }
+  return pathOrUrl;
+}
+
 export function clearResolvedImageCache(): void {
   resolvedCache.clear();
 }
@@ -32,7 +56,7 @@ export function toAssetUrl(filePathOrUrl: string): string {
     return filePathOrUrl;
   }
 
-  return convertFileSrc(filePathOrUrl);
+  return convertFileSrc(resolveProjectPath(filePathOrUrl));
 }
 
 /**
@@ -55,7 +79,7 @@ export async function resolveImageToDataUrl(filePathOrUrl: string): Promise<stri
   }
 
   try {
-    let cleanPath = filePathOrUrl;
+    let cleanPath = resolveProjectPath(filePathOrUrl);
     if (cleanPath.startsWith('asset://localhost/')) {
       cleanPath = decodeURIComponent(cleanPath.replace('asset://localhost/', '/'));
     } else if (cleanPath.startsWith('asset://')) {

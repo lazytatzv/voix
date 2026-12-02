@@ -94,7 +94,7 @@ export async function openProjectFile(): Promise<{ project: VoixProject; path: s
   }
 
   const picked = await open({
-    title: 'Open Voix Project',
+    title: 'Import Voix Project (YAML or bundle)',
     multiple: false,
     filters: [
       { name: 'Voix Project', extensions: ['yaml', 'yml', 'voix', 'json'] },
