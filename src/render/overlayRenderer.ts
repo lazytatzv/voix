@@ -961,23 +961,40 @@ function resolveCharacterSprites(
       if (expression !== 'default' && exprImg) {
         activeImg = exprImg;
       } else if (hasMouthSprites) {
-        const vowel = currentVowelAt(charVoice, time - (charVoice?.startTime ?? time));
-        const nowMs = time * 1000;
-        const latched = mouthLatchMap.get(char.id);
-        let targetVowel: string | null = null;
-        if (latched && vowel && latched.vowel === vowel) {
-          targetVowel = latched.vowel;
-        } else if (latched && vowel && nowMs - latched.switchedAt < MOUTH_HOLD_MS) {
-          targetVowel = latched.vowel;
-        } else if (vowel) {
-          mouthLatchMap.set(char.id, { vowel, switchedAt: nowMs });
-          targetVowel = vowel;
+        // mouthStyle controls how busy the mouth is while talking:
+        //  - 'still'  : hold a slightly-open mouth for the whole line (default;
+        //               per-mora mouth switching reads as uncanny at yukkuri pace)
+        //  - 'subtle' : slow gentle open/close (~1.6 Hz) between idle and mouth 'a'
+        //  - 'vowel'  : follow the actual phoneme vowels (kept for realism fans)
+        const mouthStyle = char.mouthStyle ?? 'still';
+        const openSprite = (mouthSprites as Record<string, string>).a;
+        if (mouthStyle === 'vowel') {
+          const vowel = currentVowelAt(charVoice, time - (charVoice?.startTime ?? time));
+          const nowMs = time * 1000;
+          const latched = mouthLatchMap.get(char.id);
+          let targetVowel: string | null = null;
+          if (latched && vowel && latched.vowel === vowel) {
+            targetVowel = latched.vowel;
+          } else if (latched && vowel && nowMs - latched.switchedAt < MOUTH_HOLD_MS) {
+            targetVowel = latched.vowel;
+          } else if (vowel) {
+            mouthLatchMap.set(char.id, { vowel, switchedAt: nowMs });
+            targetVowel = vowel;
+          }
+          const mouthSprite =
+            targetVowel && hasMouthSprites
+              ? (mouthSprites as Record<string, string>)[targetVowel]
+              : undefined;
+          activeImg = (mouthSprite ? getCachedImage(mouthSprite) : null) || baseIdle;
+        } else if (mouthStyle === 'subtle' && openSprite) {
+          const t = time - (charVoice?.startTime ?? time);
+          const mouthOpen = Math.sin(t * Math.PI * 2 * 1.6) > -0.15;
+          const sprite = mouthOpen ? openSprite : char.avatar.idle;
+          activeImg = (sprite ? getCachedImage(sprite) : null) || baseIdle;
+        } else {
+          const sprite = openSprite ?? char.avatar.idle;
+          activeImg = (sprite ? getCachedImage(sprite) : null) || baseIdle;
         }
-        const mouthSprite =
-          targetVowel && hasMouthSprites
-            ? (mouthSprites as Record<string, string>)[targetVowel]
-            : undefined;
-        activeImg = (mouthSprite ? getCachedImage(mouthSprite) : null) || baseIdle;
       } else if (speakingImg) {
         if (isPlaying && allowLipFlap) {
           const isMouthOpen = currentVowelAt(charVoice, time - charVoice.startTime) !== null;

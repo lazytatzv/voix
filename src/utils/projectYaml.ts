@@ -366,6 +366,10 @@ function normalizeCharacter(raw: unknown, index: number): Character | null {
       rec.edgeWidth !== undefined && Number.isFinite(Number(rec.edgeWidth))
         ? Math.max(0, Math.min(80, Number(rec.edgeWidth)))
         : undefined,
+    mouthStyle:
+      rec.mouthStyle === 'still' || rec.mouthStyle === 'subtle' || rec.mouthStyle === 'vowel'
+        ? rec.mouthStyle
+        : undefined,
   };
 }
 
