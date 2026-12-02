@@ -4,7 +4,9 @@ import {
   ItemAnimation,
   Marker,
   ShapeKind,
+  SubtitleBubbleStyle,
   SubtitleStyle,
+  TextCharAnimation,
   TextItem,
   TimelineItem,
   TrackState,
@@ -248,11 +250,35 @@ function normalizeMarker(raw: unknown, index: number): Marker | null {
   };
 }
 
+function normalizeBubble(raw: unknown): SubtitleBubbleStyle | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rec = asRecord(raw);
+  const numeric = (value: unknown, fallback: number, min: number, max: number) =>
+    value !== undefined && Number.isFinite(Number(value))
+      ? Math.max(min, Math.min(max, Number(value)))
+      : fallback;
+  return {
+    enabled: Boolean(rec.enabled),
+    fillColor: rec.fillColor ? String(rec.fillColor) : undefined,
+    borderColor: rec.borderColor ? String(rec.borderColor) : undefined,
+    borderWidth: numeric(rec.borderWidth, 4, 0, 30),
+    radius: numeric(rec.radius, 30, 0, 120),
+    paddingX: numeric(rec.paddingX, 36, 0, 200),
+    paddingY: numeric(rec.paddingY, 18, 0, 120),
+    shadow: rec.shadow !== undefined ? Boolean(rec.shadow) : true,
+  };
+}
+
 function normalizeStyle(raw: unknown, fallback: SubtitleStyle = DEFAULT_SUBTITLE_STYLE): SubtitleStyle {
   const rec = asRecord(raw);
   return {
     ...fallback,
     ...rec,
+    bubble: normalizeBubble(rec.bubble) ?? fallback.bubble,
+    maxWidthPercent:
+      rec.maxWidthPercent !== undefined && Number.isFinite(Number(rec.maxWidthPercent))
+        ? Math.max(20, Math.min(100, Number(rec.maxWidthPercent)))
+        : fallback.maxWidthPercent,
     textColor: String(rec.textColor ?? fallback.textColor),
     fontSize: Number(rec.fontSize ?? fallback.fontSize) || fallback.fontSize,
     fontFamily: String(rec.fontFamily ?? fallback.fontFamily),
@@ -288,6 +314,7 @@ function normalizeCharacter(raw: unknown, index: number): Character | null {
     name: String(rec.name ?? `Speaker ${index + 1}`),
     ttsProviderId: String(rec.ttsProviderId ?? 'voicevox'),
     speakerId: Number(rec.speakerId ?? 3),
+    ttsVoice: rec.ttsVoice ? String(rec.ttsVoice) : undefined,
     styleId: rec.styleId !== undefined ? Number(rec.styleId) : undefined,
     avatar: {
       idle: String(avatar.idle ?? '/characters/zundamon.png'),
@@ -320,6 +347,20 @@ function normalizeCharacter(raw: unknown, index: number): Character | null {
     intonationScale: rec.intonationScale !== undefined ? Number(rec.intonationScale) : undefined,
     voiceTone: rec.voiceTone ? String(rec.voiceTone) : undefined,
     zIndex: rec.zIndex !== undefined ? Number(rec.zIndex) : undefined,
+    idleMotion:
+      rec.idleMotion === 'bob' || rec.idleMotion === 'sway' || rec.idleMotion === 'float'
+        ? rec.idleMotion
+        : rec.idleMotion === 'none'
+          ? 'none'
+          : undefined,
+    idleMotionAmount:
+      rec.idleMotionAmount !== undefined && Number.isFinite(Number(rec.idleMotionAmount))
+        ? Math.max(0, Math.min(30, Number(rec.idleMotionAmount)))
+        : undefined,
+    idleMotionSpeed:
+      rec.idleMotionSpeed !== undefined && Number.isFinite(Number(rec.idleMotionSpeed))
+        ? Math.max(0.05, Math.min(4, Number(rec.idleMotionSpeed)))
+        : undefined,
   };
 }
 
@@ -434,6 +475,30 @@ function normalizeItem(raw: unknown, index: number): TimelineItem | null {
           : rec.hideDirection === 'from-first'
             ? 'from-first'
             : undefined,
+      charAnimation:
+        rec.charAnimation === 'wave' ||
+        rec.charAnimation === 'pop' ||
+        rec.charAnimation === 'bounce' ||
+        rec.charAnimation === 'float'
+          ? (rec.charAnimation as TextCharAnimation)
+          : rec.charAnimation === 'none'
+            ? 'none'
+            : undefined,
+      charAnimationAmplitude:
+        rec.charAnimationAmplitude !== undefined &&
+        Number.isFinite(Number(rec.charAnimationAmplitude))
+          ? Math.max(0, Math.min(40, Number(rec.charAnimationAmplitude)))
+          : undefined,
+      charAnimationSpeed:
+        rec.charAnimationSpeed !== undefined &&
+        Number.isFinite(Number(rec.charAnimationSpeed))
+          ? Math.max(0.05, Math.min(6, Number(rec.charAnimationSpeed)))
+          : undefined,
+      charAnimationDelay:
+        rec.charAnimationDelay !== undefined &&
+        Number.isFinite(Number(rec.charAnimationDelay))
+          ? Math.max(0, Math.min(1, Number(rec.charAnimationDelay)))
+          : undefined,
     };
   }
 

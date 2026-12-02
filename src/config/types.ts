@@ -79,6 +79,17 @@ export interface AiConfig {
 
 export interface TtsConfig {
   providers: TtsProviderConfig[];
+  /** AquesTalk.js (ゆっくりボイス) local CLI synthesizer settings. */
+  aquestalk: AquestalkConfig;
+}
+
+export interface AquestalkConfig {
+  /** Directory that contains synth.mjs + node_modules (e.g. ~/yukkurier). */
+  dir: string;
+  /** Default voice key: f1 (霊夢) / f2 (魔理沙) / m1 / m2 / jgr / imd1 / dvd / r1. */
+  default_voice: string;
+  /** Default AquesTalk speed value (50-300, 100 = normal). */
+  speed: number;
 }
 
 export interface ExportConfig {
@@ -123,6 +134,12 @@ export interface AppSettings {
   exportPreset?: ExportPreset;
   backgroundColor?: string;
   ttsProviders?: TtsProviderConfig[];
+  /** AquesTalk.js CLI directory (tts.aquestalk.dir). */
+  aquestalkDir?: string;
+  /** AquesTalk.js default voice key (tts.aquestalk.default_voice). */
+  aquestalkDefaultVoice?: string;
+  /** AquesTalk.js default speed 50-300 (tts.aquestalk.speed). */
+  aquestalkSpeed?: number;
   autosave?: boolean;
   /** Show the terminal overlay used for engineering videos. */
   enableTerminalOverlay?: boolean;
@@ -232,6 +249,11 @@ export const DEFAULT_CONFIG: VoixConfig = {
       { id: 'coeiroink', name: 'COEIROINK', endpoint: 'http://localhost:50032', enabled: true },
       { id: 'aivis', name: 'AivisSpeech', endpoint: 'http://localhost:10101', enabled: true },
     ],
+    aquestalk: {
+      dir: '~/yukkurier',
+      default_voice: 'f1',
+      speed: 100,
+    },
   },
   export: {
     output: '~/voix_output.mp4',

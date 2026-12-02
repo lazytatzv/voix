@@ -10,6 +10,7 @@ import {
 import { drawOverlayFrame } from '../render/overlayRenderer';
 import { collectCharacterImageSources, loadImage } from '../render/imageCache';
 import { ttsManager } from './tts/TTSManager';
+import { aquestalkSpeakerIdForCharacter } from './tts/AquestalkProvider';
 import {
   blobToBase64,
   base64ToBlob,
@@ -196,7 +197,7 @@ async function ensureVoiceWavPath(
   if (key && character) {
     const expectedKey = ttsManager.getCacheKey(
       character.ttsProviderId,
-      character.speakerId,
+      aquestalkSpeakerIdForCharacter(character) ?? character.speakerId,
       item.text,
       buildVoiceTtsOptions(item)
     );
@@ -212,7 +213,7 @@ async function ensureVoiceWavPath(
     if (!character) return null;
     const result = await ttsManager.synthesize(
       character.ttsProviderId,
-      character.speakerId,
+      aquestalkSpeakerIdForCharacter(character) ?? character.speakerId,
       item.text,
       buildVoiceTtsOptions(item)
     );

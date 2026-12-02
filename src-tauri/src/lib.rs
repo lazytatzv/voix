@@ -817,6 +817,79 @@ fn clear_audio_cache() -> Result<(), String> {
     Ok(())
 }
 
+/// Synthesize speech with the local AquesTalk.js CLI (ゆっくりボイス).
+/// Runs `node <dir>/synth.mjs --voice <voice> --speed <speed> --out <tmp.wav>`
+/// with the text on stdin and returns synth.mjs's JSON meta plus the WAV as
+/// base64: { duration, kana, phonemes, wav_base64 }.
+#[tauri::command]
+fn aquestalk_synthesize(
+    dir: String,
+    voice: String,
+    speed: u32,
+    text: String,
+) -> Result<serde_json::Value, String> {
+    let dir = expand_tilde(dir.trim());
+    let synth = std::path::Path::new(&dir).join("synth.mjs");
+    if !synth.exists() {
+        return Err(format!(
+            "AquesTalk の synth.mjs が見つかりません: {}",
+            synth.display()
+        ));
+    }
+    let out_path = std::env::temp_dir().join(format!(
+        "voix_aquestalk_{}_{}.wav",
+        std::process::id(),
+        voice
+    ));
+
+    let mut child = Command::new("node")
+        .arg(&synth)
+        .arg("--voice")
+        .arg(&voice)
+        .arg("--speed")
+        .arg(speed.to_string())
+        .arg("--out")
+        .arg(&out_path)
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("node の起動に失敗しました: {}", e))?;
+
+    {
+        let mut stdin = child.stdin.take().ok_or("stdin を開けませんでした")?;
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|e| format!("stdin への書き込みに失敗: {}", e))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("synth.mjs の待機に失敗: {}", e))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "AquesTalk 合成エラー: {}",
+            stderr.chars().take(600).collect::<String>()
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let meta: serde_json::Value = serde_json::from_str(stdout.lines().last().unwrap_or("{}"))
+        .map_err(|e| format!("synth.mjs の出力を解析できませんでした: {}", e))?;
+
+    let wav = fs::read(&out_path).map_err(|e| format!("WAV の読み込みに失敗: {}", e))?;
+    let _ = fs::remove_file(&out_path);
+
+    use base64::Engine;
+    let mut result = meta;
+    result["wav_base64"] = serde_json::Value::String(
+        base64::engine::general_purpose::STANDARD.encode(&wav),
+    );
+    Ok(result)
+}
+
 #[tauri::command]
 fn open_cache_directory() -> Result<(), String> {
     let dir = get_voix_cache_dir();
@@ -1919,6 +1992,7 @@ pub fn run() {
             save_audio_cache,
             load_audio_cache,
             clear_audio_cache,
+            aquestalk_synthesize,
             open_cache_directory,
             open_data_directory,
             begin_export_job,

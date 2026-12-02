@@ -142,6 +142,24 @@ export interface TransformKeyframe {
 }
 
 // 充実した字幕スタイル定義（二重縁取り・シャドウ・背景プレート対応）
+/** Rounded speech-bubble plate drawn behind a subtitle. */
+export interface SubtitleBubbleStyle {
+  enabled?: boolean;
+  fillColor?: string;
+  borderColor?: string;
+  borderWidth?: number;
+  radius?: number;
+  paddingX?: number;
+  paddingY?: number;
+  shadow?: boolean;
+}
+
+/** Cute per-character animation for hand-lettered headings. */
+export type TextCharAnimation = 'none' | 'wave' | 'pop' | 'bounce' | 'float';
+
+/** Gentle idle motion applied to a standing character. */
+export type CharacterIdleMotion = 'none' | 'bob' | 'sway' | 'float';
+
 export interface SubtitleStyle {
   // 文字本体
   textColor: string;
@@ -180,6 +198,10 @@ export interface SubtitleStyle {
   // 背景プレート (オプション)
   bgStyle: 'none' | 'pill' | 'banner';
   bgColor?: string;
+  /** Rounded speech-bubble plate (used by the aurora subtitles). */
+  bubble?: SubtitleBubbleStyle;
+  /** Maximum subtitle width as a percentage of the canvas (default 90). */
+  maxWidthPercent?: number;
 
   // ルビ (ふりがな) 表示オプション
   rubyDisplay?: 'above' | 'hidden' | 'inline';
@@ -211,6 +233,8 @@ export interface Character {
   name: string;
   ttsProviderId: string;
   speakerId: number;
+  /** Provider-specific voice key (e.g. AquesTalk.js voice id such as "f1"/"f2"). */
+  ttsVoice?: string;
   styleId?: number;
   avatar: CharacterAvatar;
   subtitleStyle: SubtitleStyle;
@@ -232,6 +256,12 @@ export interface Character {
   voiceTone?: string;
   /** Draw order relative to other characters (higher = in front). */
   zIndex?: number;
+  /** Gentle continuous motion while standing (default: none). */
+  idleMotion?: CharacterIdleMotion;
+  /** Idle motion amplitude in 1080p pixels (default 4). */
+  idleMotionAmount?: number;
+  /** Idle motion speed in cycles per second (default 0.65). */
+  idleMotionSpeed?: number;
 }
 
 export interface VoiceItem extends BaseTimelineItem {
@@ -319,6 +349,14 @@ export interface TextItem extends BaseTimelineItem {
   hideInterval?: number;
   /** Character hide order (YMM4 HideDirection). */
   hideDirection?: TextRevealDirection;
+  /** Cute per-character motion for hand-lettered headings. */
+  charAnimation?: TextCharAnimation;
+  /** Motion amplitude in 1080p pixels (default 6). */
+  charAnimationAmplitude?: number;
+  /** Motion speed in cycles per second (default 1). */
+  charAnimationSpeed?: number;
+  /** Delay between characters in seconds (default 0.045). */
+  charAnimationDelay?: number;
 }
 
 export interface ImageItem extends BaseTimelineItem {

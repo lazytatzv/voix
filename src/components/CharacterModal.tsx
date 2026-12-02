@@ -21,9 +21,12 @@ import {
   Scaling,
   Sparkles,
   Scissors,
+  Mic2,
+  Waves,
 } from 'lucide-react';
 import { Character, Speaker, SpeakerStyle } from '../types';
 import { ttsManager } from '../services/tts/TTSManager';
+import { aquestalkSpeakerIdForCharacter } from '../services/tts/AquestalkProvider';
 import { filterSpeakers, findSpeakerStyle } from '../services/tts/speakerUtils';
 import { voiceAuditionPlayer } from '../services/voicePlayer';
 import { CustomSelect } from './CustomSelect';
@@ -272,7 +275,12 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
       currentSpeaker && currentStyle
         ? `${currentSpeaker.name} · ${currentStyle.name}`
         : `Style ${char.speakerId}`;
-    await playVoiceSample(char.ttsProviderId, char.speakerId, label, false);
+    await playVoiceSample(
+      char.ttsProviderId,
+      aquestalkSpeakerIdForCharacter(char) ?? char.speakerId,
+      label,
+      false
+    );
   };
 
   if (!isOpen) return null;
@@ -1087,6 +1095,142 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
                 </div>
               </div>
 
+              {/* TTS Provider & Voice */}
+              <div className="space-y-3 bg-[#16171a] border border-[#282b30] rounded-xl p-4">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[#e3e3e3] flex items-center gap-1.5">
+                    <Mic2 className="w-3.5 h-3.5 text-emerald-400" />
+                    TTS Engine &amp; Voice
+                  </label>
+                  <span className="text-[10px] font-mono text-[#808388]">
+                    {char.ttsProviderId === 'aquestalk' ? 'AquesTalk.js' : 'VOICEVOX'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#8e918f] block mb-1.5">
+                      Provider
+                    </span>
+                    <div className="flex gap-1 bg-[#1e1f20] p-1 rounded-xl border border-[#3c4043]">
+                      {(['voicevox', 'aquestalk'] as const).map((provider) => (
+                        <button
+                          key={provider}
+                          type="button"
+                          onClick={() =>
+                            onUpdateCharacter(char.id, {
+                              ttsProviderId: provider,
+                              ttsVoice: provider === 'aquestalk' ? (char.ttsVoice ?? 'f1') : char.ttsVoice,
+                            })
+                          }
+                          className={`flex-1 px-2 py-1 rounded-lg text-[10px] font-mono font-medium transition ${
+                            (char.ttsProviderId || 'voicevox') === provider
+                              ? 'bg-[#303236] text-white'
+                              : 'text-[#8e918f] hover:text-[#e3e3e3]'
+                          }`}
+                        >
+                          {provider === 'aquestalk' ? 'AquesTalk' : 'VOICEVOX'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#8e918f] block mb-1.5">
+                      {char.ttsProviderId === 'aquestalk' ? 'AquesTalk Voice' : 'Speaker ID'}
+                    </span>
+                    {char.ttsProviderId === 'aquestalk' ? (
+                      <select
+                        value={char.ttsVoice ?? 'f1'}
+                        onChange={(e) => onUpdateCharacter(char.id, { ttsVoice: e.target.value })}
+                        className="w-full bg-[#1e1f20] border border-[#3c4043] rounded-lg px-2 py-1.5 text-xs font-mono text-[#e3e3e3]"
+                      >
+                        <option value="f1">f1 — ゆっくり霊夢</option>
+                        <option value="f2">f2 — ゆっくり魔理沙</option>
+                        <option value="m1">m1 — ゆっくり男声</option>
+                      </select>
+                    ) : (
+                      <input
+                        type="number"
+                        min={0}
+                        value={char.speakerId ?? 3}
+                        onChange={(e) =>
+                          onUpdateCharacter(char.id, { speakerId: parseInt(e.target.value) || 0 })
+                        }
+                        className="w-full bg-[#1e1f20] border border-[#3c4043] rounded-lg px-2 py-1.5 text-xs font-mono text-[#e3e3e3]"
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Idle Motion */}
+              <div className="space-y-3 bg-[#16171a] border border-[#282b30] rounded-xl p-4">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[#e3e3e3] flex items-center gap-1.5">
+                    <Waves className="w-3.5 h-3.5 text-sky-400" />
+                    Idle Motion
+                  </label>
+                  <span className="text-[10px] font-mono text-[#808388]">standing animation</span>
+                </div>
+                <div className="flex gap-1 bg-[#1e1f20] p-1 rounded-xl border border-[#3c4043]">
+                  {(['none', 'bob', 'sway', 'float'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() =>
+                        onUpdateCharacter(char.id, {
+                          idleMotion: mode === 'none' ? undefined : mode,
+                        })
+                      }
+                      className={`flex-1 px-2 py-1 rounded-lg text-[10px] font-mono font-medium transition ${
+                        (char.idleMotion ?? 'none') === mode
+                          ? 'bg-[#303236] text-white'
+                          : 'text-[#8e918f] hover:text-[#e3e3e3]'
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+                {(char.idleMotion ?? 'none') !== 'none' && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="flex justify-between text-[11px] mb-1">
+                        <span className="text-[#8e918f]">Amplitude</span>
+                        <span className="font-mono text-[#c4c7c5]">{char.idleMotionAmount ?? 4}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={12}
+                        step={0.2}
+                        value={char.idleMotionAmount ?? 4}
+                        onChange={(e) =>
+                          onUpdateCharacter(char.id, { idleMotionAmount: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-[#8ab4f8] cursor-ew-resize"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[11px] mb-1">
+                        <span className="text-[#8e918f]">Speed</span>
+                        <span className="font-mono text-[#c4c7c5]">{(char.idleMotionSpeed ?? 0.65).toFixed(2)}x</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={2}
+                        step={0.05}
+                        value={char.idleMotionSpeed ?? 0.65}
+                        onChange={(e) =>
+                          onUpdateCharacter(char.id, { idleMotionSpeed: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-[#8ab4f8] cursor-ew-resize"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Screen Position */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -1530,6 +1674,91 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
                       ))}
                     </div>
                   </div>
+
+                  {/* Speech bubble plate */}
+                  <div className="pt-3 border-t border-[#282a2c] flex items-center justify-between">
+                    <div>
+                      <span className="text-xs text-[#e3e3e3] font-medium block">Speech Bubble</span>
+                      <span className="text-[11px] text-[#8e918f]">rounded plate behind the subtitle text</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateCharacter(char.id, {
+                          subtitleStyle: {
+                            ...char.subtitleStyle,
+                            bubble: {
+                              ...(char.subtitleStyle.bubble ?? {
+                                fillColor: '#fffdf8',
+                                borderColor: char.subtitleStyle.textColor || '#8ab4f8',
+                                borderWidth: 5,
+                                radius: 32,
+                                paddingX: 34,
+                                paddingY: 14,
+                                shadow: true,
+                              }),
+                              enabled: !(char.subtitleStyle.bubble?.enabled ?? false),
+                            },
+                          },
+                        })
+                      }
+                      className={`relative w-11 h-6 rounded-full transition ${
+                        char.subtitleStyle.bubble?.enabled ? 'bg-[#8ab4f8]' : 'bg-[#3c4043]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${
+                          char.subtitleStyle.bubble?.enabled ? 'left-[22px]' : 'left-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {char.subtitleStyle.bubble?.enabled && (
+                    <div className="grid grid-cols-2 gap-4 pt-1">
+                      <div>
+                        <div className="flex justify-between text-xs text-[#c4c7c5] mb-1">
+                          <span>Border</span>
+                          <span className="font-mono">{char.subtitleStyle.bubble.borderColor}</span>
+                        </div>
+                        <input
+                          type="color"
+                          value={char.subtitleStyle.bubble.borderColor || '#8ab4f8'}
+                          onChange={(e) =>
+                            onUpdateCharacter(char.id, {
+                              subtitleStyle: {
+                                ...char.subtitleStyle,
+                                bubble: { ...char.subtitleStyle.bubble!, borderColor: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full h-7 rounded-lg border border-[#3c4043] bg-[#1e1f20] cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-xs text-[#c4c7c5] mb-1">
+                          <span>Max Width</span>
+                          <span className="font-mono">{char.subtitleStyle.maxWidthPercent ?? 90}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={30}
+                          max={100}
+                          step={1}
+                          value={char.subtitleStyle.maxWidthPercent ?? 90}
+                          onChange={(e) =>
+                            onUpdateCharacter(char.id, {
+                              subtitleStyle: {
+                                ...char.subtitleStyle,
+                                maxWidthPercent: parseInt(e.target.value),
+                              },
+                            })
+                          }
+                          className="w-full accent-[#8ab4f8] h-1 bg-[#3c4043] rounded-full appearance-none cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

@@ -32,7 +32,7 @@ import { drawOverlayFrame } from '../src/render/overlayRenderer';
 import { loadImage, collectCharacterImageSources } from '../src/render/imageCache';
 import { buildSrt } from '../src/utils/srt';
 import { buildChapterList } from '../src/utils/chapters';
-import type { Character, VoiceItem, TimelineItem } from '../src/types';
+import type { Character, VoiceItem, TimelineItem, VoixProject } from '../src/types';
 
 /* ------------------------------------------------------------------ *
  * Browser shims for the Node canvas runtime.
@@ -50,6 +50,8 @@ import type { Character, VoiceItem, TimelineItem } from '../src/types';
  * ------------------------------------------------------------------ */
 
 const VOICEVOX = process.env.VOICEVOX_URL || 'http://localhost:50021';
+/** Directory containing the AquesTalk.js CLI synth (synth.mjs + node_modules). */
+const AQUESTALK_DIR = expandHome(process.env.VOIX_AQUESTALK_DIR || '~/yukkurier');
 const REPO_ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 
 function log(message: string): void {
@@ -162,9 +164,13 @@ function registerFonts(): void {
       try {
         const alias = /zenkaku/i.test(file)
           ? 'Zen Kaku Gothic New'
-          : /notosans(jp|cjk)/i.test(file)
-            ? 'Noto Sans JP'
-            : undefined;
+          : /zenmaru/i.test(file)
+            ? 'Zen Maru Gothic'
+            : /yusei/i.test(file)
+              ? 'Yusei Magic'
+              : /notosans(jp|cjk)/i.test(file)
+                ? 'Noto Sans JP'
+                : undefined;
         if (GlobalFonts.registerFromPath(path.join(dir, file), alias)) registered += 1;
       } catch {
         // Skip unreadable fonts; system fallbacks still apply.
@@ -242,6 +248,53 @@ function wavDuration(wavPath: string): number {
   return byteRate > 0 ? dataSize / byteRate : 0;
 }
 
+/**
+ * Synthesize with AquesTalk.js (yukkurier/synth.mjs) and share the WAV +
+ * phoneme cache with the Python project builder. Cache key matches
+ * build_aurora.py: sha256(`aquestalk|${voice}|${speed}|${text}`).slice(0, 24).
+ */
+function synthesizeAquestalk(
+  item: VoiceItem,
+  character: Character,
+  index: number,
+  jobDir: string,
+  cacheDir: string
+): string {
+  const voice = character.ttsVoice || (character.speakerId === 2 ? 'f1' : 'f2');
+  const speedScale = item.speedScale ?? character.speedScale ?? 1;
+  const speed = Math.max(50, Math.min(300, Math.round(speedScale * 100)));
+  const cacheKey = createHash('sha256')
+    .update(`aquestalk|${voice}|${speed}|${item.text}`)
+    .digest('hex')
+    .slice(0, 24);
+  const cachedWav = path.join(cacheDir, `${cacheKey}.wav`);
+  const cachedMeta = path.join(cacheDir, `${cacheKey}.json`);
+  if (fs.existsSync(cachedWav) && fs.existsSync(cachedMeta)) {
+    const meta = JSON.parse(fs.readFileSync(cachedMeta, 'utf8'));
+    item.phonemes = meta.phonemes ?? [];
+    item.duration = Math.max(0.2, meta.duration ?? wavDuration(cachedWav));
+    log(`TTS cache hit: ${cacheKey}`);
+    return cachedWav;
+  }
+
+  const wavPath = path.join(jobDir, `voice_${index}.wav`);
+  const result = spawnSync(
+    'node',
+    [path.join(AQUESTALK_DIR, 'synth.mjs'), '--voice', voice, '--speed', String(speed), '--out', wavPath],
+    { input: item.text, cwd: AQUESTALK_DIR, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
+  );
+  if (result.status !== 0 || !fs.existsSync(wavPath)) {
+    throw new Error(`AquesTalk.js synthesis failed for: ${item.text}\n${result.stderr}`);
+  }
+  const meta = JSON.parse(result.stdout.trim().split('\n').pop() ?? '{}');
+  item.phonemes = meta.phonemes ?? [];
+  item.duration = Math.max(0.2, meta.duration ?? wavDuration(wavPath));
+  fs.mkdirSync(cacheDir, { recursive: true });
+  fs.copyFileSync(wavPath, cachedWav);
+  fs.writeFileSync(cachedMeta, JSON.stringify({ duration: item.duration, phonemes: item.phonemes }));
+  return wavPath;
+}
+
 async function synthesizeVoice(
   item: VoiceItem,
   character: Character,
@@ -250,6 +303,9 @@ async function synthesizeVoice(
   cacheDir: string
 ): Promise<string> {
   const speaker = character.speakerId ?? 3;
+  if ((character.ttsProviderId || 'voicevox') === 'aquestalk') {
+    return synthesizeAquestalk(item, character, index, jobDir, cacheDir);
+  }
   const query = (await postJson(
     `${VOICEVOX}/audio_query?speaker=${speaker}&text=${encodeURIComponent(item.text)}`,
     null
@@ -360,6 +416,104 @@ function duckingVolumeFilter(
 }
 
 /* ------------------------------------------------------------------ *
+ * Image preparation and still-frame rendering
+ * ------------------------------------------------------------------ */
+
+/** Rewrite every project image reference to a data URL and preload it. */
+async function prepareImages(project: VoixProject, projectDir: string): Promise<void> {
+  for (const character of project.characters) {
+    const avatar = character.avatar;
+    avatar.idle = rewriteImageSource(avatar.idle, projectDir) || avatar.idle;
+    avatar.speaking = rewriteImageSource(avatar.speaking, projectDir);
+    avatar.blinking = rewriteImageSource(avatar.blinking, projectDir);
+    if (avatar.expressions) {
+      for (const key of Object.keys(avatar.expressions)) {
+        avatar.expressions[key] = rewriteImageSource(avatar.expressions[key], projectDir) || '';
+      }
+    }
+    if (avatar.mouths) {
+      for (const key of Object.keys(avatar.mouths) as Array<'a' | 'i' | 'u' | 'e' | 'o'>) {
+        avatar.mouths[key] = rewriteImageSource(avatar.mouths[key], projectDir);
+      }
+    }
+  }
+  for (const item of project.items) {
+    if (item.type === 'image') {
+      item.src = rewriteImageSource(item.src, projectDir) || item.src;
+    }
+  }
+  const sources = new Set<string>(collectCharacterImageSources(project.characters));
+  for (const item of project.items) if (item.type === 'image') sources.add(item.src);
+  for (const src of sources) await loadImage(src);
+  log(`Images preloaded: ${sources.size}`);
+}
+
+/**
+ * Compose a single PNG without running TTS or the video encoder. Used for
+ * quick layout iteration and for thumbnail generation.
+ */
+async function renderStillFrame(
+  project: VoixProject,
+  projectDir: string,
+  time: number,
+  duration: number,
+  outPath: string
+): Promise<void> {
+  const width = project.timeline.width;
+  const height = project.timeline.height;
+  const overlayCanvas = createCanvas(width, height);
+  const overlayCtx = overlayCanvas.getContext('2d');
+  drawOverlayFrame(overlayCtx as unknown as CanvasRenderingContext2D, {
+    width,
+    height,
+    time,
+    characters: project.characters,
+    items: project.items as TimelineItem[],
+    tracks: project.tracks,
+    isPlaying: true,
+    showTerminal: false,
+    showSafeArea: false,
+    backgroundVideo: null,
+    backgroundFit: project.timeline.videoFit,
+    backgroundMotion: 'none',
+    duration,
+  });
+
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  const bgPath = project.timeline.videoPath
+    ? assetToFilePath(project.timeline.videoPath, projectDir)
+    : '';
+  let drewBackground = false;
+  if (bgPath && fs.existsSync(bgPath)) {
+    const bgDuration = probeDuration(bgPath);
+    const sourceTime =
+      Math.max(0, project.timeline.videoOffset ?? 0) +
+      time * Math.max(0.25, Math.min(4, project.timeline.videoSpeed ?? 1));
+    const seekTime = bgDuration ? sourceTime % bgDuration : sourceTime;
+    const framePath = path.join(os.tmpdir(), `voix-still-${process.pid}-${Date.now()}.png`);
+    try {
+      if (extractVideoFrame(bgPath, seekTime, width, height, project.timeline.videoFit ?? 'contain', framePath)) {
+        const frame = await loadImage(fileToDataUrl(framePath));
+        if (frame) {
+          ctx.drawImage(frame as unknown as NapiImage, 0, 0, width, height);
+          drewBackground = true;
+        }
+      }
+    } finally {
+      fs.rmSync(framePath, { force: true });
+    }
+  }
+  if (!drewBackground) {
+    ctx.fillStyle = project.timeline.backgroundColor || '#0f0f11';
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.drawImage(overlayCanvas, 0, 0);
+  fs.writeFileSync(outPath, canvas.toBuffer('image/png'));
+  log(`Still frame: ${outPath}`);
+}
+
+/* ------------------------------------------------------------------ *
  * Main
  * ------------------------------------------------------------------ */
 
@@ -369,26 +523,35 @@ interface CliOptions {
   overlayFps?: number;
   crf: number;
   srt: boolean;
+  srtName?: string;
   chapters: boolean;
   thumbnail?: number;
+  still?: number;
+  preset: string;
   audioOnly: boolean;
 }
 
 function parseArgs(argv: string[]): CliOptions {
   const positional: string[] = [];
-  const options: Partial<CliOptions> = { crf: 20, srt: false, chapters: false, audioOnly: false };
+  const options: Partial<CliOptions> = { crf: 20, srt: false, chapters: false, audioOnly: false, preset: 'medium' };
   for (const arg of argv) {
     if (arg === '--srt') options.srt = true;
     else if (arg === '--chapters') options.chapters = true;
     else if (arg === '--audio-only') options.audioOnly = true;
     else if (arg.startsWith('--overlay-fps=')) options.overlayFps = Number(arg.split('=')[1]);
     else if (arg.startsWith('--crf=')) options.crf = Number(arg.split('=')[1]);
+    else if (arg.startsWith('--preset=')) options.preset = arg.split('=')[1] || 'medium';
+    else if (arg.startsWith('--srt-name=')) {
+      options.srtName = arg.split('=')[1];
+      options.srt = true;
+    }
     else if (arg.startsWith('--thumbnail=')) options.thumbnail = Number(arg.split('=')[1]);
+    else if (arg.startsWith('--still=')) options.still = Number(arg.split('=')[1]);
     else if (!arg.startsWith('--')) positional.push(arg);
   }
   if (positional.length < 2) {
     console.error(
-      'Usage: tsx scripts/render-headless.mts <project.voix.yaml> <out.mp4> [--overlay-fps=N] [--crf=N] [--srt] [--chapters] [--thumbnail=SEC] [--audio-only]'
+      'Usage: tsx scripts/render-headless.mts <project.voix.yaml> <out.mp4> [--overlay-fps=N] [--crf=N] [--preset=slow] [--srt] [--srt-name=NAME] [--chapters] [--thumbnail=SEC] [--still=SEC] [--audio-only]'
     );
     process.exit(1);
   }
@@ -399,6 +562,7 @@ function parseArgs(argv: string[]): CliOptions {
     srt: false,
     chapters: false,
     audioOnly: false,
+    preset: 'medium',
     ...options,
   } as CliOptions;
 }
@@ -411,6 +575,21 @@ async function main(): Promise<void> {
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   const project = projectFromYaml(fs.readFileSync(projectPath, 'utf8'));
   registerFonts();
+
+  // Fast path for layout work: draw one PNG and stop before any TTS work.
+  if (options.still !== undefined) {
+    await prepareImages(project, projectDir);
+    const stillDuration = Math.max(
+      0.5,
+      project.items.reduce((max, it) => Math.max(max, it.startTime + it.duration), 0)
+    );
+    const stillTime = Math.max(0, Math.min(stillDuration - 0.001, options.still));
+    const stillPath = outputPath.toLowerCase().endsWith('.png')
+      ? outputPath
+      : `${outputPath.replace(/\.[^.]+$/, '')}_still_${stillTime.toFixed(2)}.png`;
+    await renderStillFrame(project, projectDir, stillTime, stillDuration, stillPath);
+    return;
+  }
 
   const jobDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voix-headless-'));
   const cacheDir = path.join(projectDir, '.voix-cache');
@@ -486,31 +665,7 @@ async function main(): Promise<void> {
   log(`Timeline: ${duration.toFixed(2)}s ${width}x${height} @${fps}fps (overlay ${overlayFps}fps)`);
 
   // 3. Rewrite every image source to a data URL and preload it.
-  for (const character of project.characters) {
-    const avatar = character.avatar;
-    avatar.idle = rewriteImageSource(avatar.idle, projectDir) || avatar.idle;
-    avatar.speaking = rewriteImageSource(avatar.speaking, projectDir);
-    avatar.blinking = rewriteImageSource(avatar.blinking, projectDir);
-    if (avatar.expressions) {
-      for (const key of Object.keys(avatar.expressions)) {
-        avatar.expressions[key] = rewriteImageSource(avatar.expressions[key], projectDir) || '';
-      }
-    }
-    if (avatar.mouths) {
-      for (const key of Object.keys(avatar.mouths) as Array<'a' | 'i' | 'u' | 'e' | 'o'>) {
-        avatar.mouths[key] = rewriteImageSource(avatar.mouths[key], projectDir);
-      }
-    }
-  }
-  for (const item of project.items) {
-    if (item.type === 'image') {
-      item.src = rewriteImageSource(item.src, projectDir) || item.src;
-    }
-  }
-  const sources = new Set<string>(collectCharacterImageSources(project.characters));
-  for (const item of project.items) if (item.type === 'image') sources.add(item.src);
-  for (const src of sources) await loadImage(src);
-  log(`Images preloaded: ${sources.size}`);
+  await prepareImages(project, projectDir);
 
   // 4. FFmpeg command (mirrors src-tauri prepare_export_command).
   const ffArgs: string[] = ['-y'];
@@ -594,7 +749,7 @@ async function main(): Promise<void> {
     else if (ext === '.mp3') finalArgs.push('-c:a', 'libmp3lame', '-q:a', '2');
     else finalArgs.push('-c:a', 'aac', '-b:a', '192k');
   } else {
-    finalArgs.push('-r', String(fps), '-c:v', 'libx264', '-preset', 'medium', '-crf', String(options.crf), '-pix_fmt', 'yuv420p');
+    finalArgs.push('-r', String(fps), '-c:v', 'libx264', '-preset', options.preset, '-crf', String(options.crf), '-pix_fmt', 'yuv420p');
     if (mixLabels.length > 0) finalArgs.push('-c:a', 'aac', '-b:a', '192k');
     if (outputPath.endsWith('.mp4')) finalArgs.push('-movflags', '+faststart');
   }
@@ -646,7 +801,12 @@ async function main(): Promise<void> {
 
   // 5. Side artifacts: subtitles, chapters, thumbnail.
   if (options.srt) {
-    const srtPath = outputPath.replace(/\.[^.]+$/, '.srt');
+    const srtName = options.srtName
+      ? (options.srtName.endsWith('.srt') ? options.srtName : `${options.srtName}.srt`)
+      : undefined;
+    const srtPath = srtName
+      ? path.resolve(path.dirname(outputPath), srtName)
+      : outputPath.replace(/\.[^.]+$/, '.srt');
     fs.writeFileSync(srtPath, buildSrt(project.items, 0, duration));
     log(`Subtitles: ${srtPath}`);
   }

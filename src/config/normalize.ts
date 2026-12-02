@@ -111,6 +111,9 @@ const IME_BACKENDS: readonly ImeBackend[] = [
   'xim',
 ];
 
+/** AquesTalk.js voice keys accepted by `load(voice)`. */
+export const AQUESTALK_VOICES = ['f1', 'f2', 'm1', 'm2', 'jgr', 'imd1', 'dvd', 'r1'] as const;
+
 /**
  * Earlier releases stored a flat settings.yaml. Convert those keys into the
  * nested shape so users never have to migrate by hand.
@@ -128,6 +131,11 @@ function legacyOverrides(raw: UnknownRecord): UnknownRecord {
     setAt(legacy, ['ai', 'openai', 'endpoint'], raw.remoteOpenAiEndpoint);
 
   if (raw.ttsProviders !== undefined) setAt(legacy, ['tts', 'providers'], raw.ttsProviders);
+  if (raw.aquestalkDir !== undefined) setAt(legacy, ['tts', 'aquestalk', 'dir'], raw.aquestalkDir);
+  if (raw.aquestalkDefaultVoice !== undefined)
+    setAt(legacy, ['tts', 'aquestalk', 'default_voice'], raw.aquestalkDefaultVoice);
+  if (raw.aquestalkSpeed !== undefined)
+    setAt(legacy, ['tts', 'aquestalk', 'speed'], raw.aquestalkSpeed);
 
   if (raw.exportOutputPath !== undefined)
     setAt(legacy, ['export', 'output'], raw.exportOutputPath);
@@ -280,6 +288,22 @@ export function normalizeConfig(raw: unknown): VoixConfig {
     },
     tts: {
       providers: normalizeProviders(tts.providers),
+      aquestalk: {
+        dir: asString(isRecord(tts.aquestalk) ? tts.aquestalk.dir : undefined, DEFAULT_CONFIG.tts.aquestalk.dir),
+        default_voice: asEnum(
+          isRecord(tts.aquestalk) ? tts.aquestalk.default_voice : undefined,
+          AQUESTALK_VOICES,
+          DEFAULT_CONFIG.tts.aquestalk.default_voice
+        ),
+        speed: Math.round(
+          asNumber(
+            isRecord(tts.aquestalk) ? tts.aquestalk.speed : undefined,
+            DEFAULT_CONFIG.tts.aquestalk.speed,
+            50,
+            300
+          )
+        ),
+      },
     },
     export: {
       output: asString(exp.output, DEFAULT_CONFIG.export.output),
@@ -323,6 +347,9 @@ export function configToAppSettings(config: VoixConfig): AppSettings {
     exportPreset: config.export.preset,
     backgroundColor: config.export.background,
     ttsProviders: clone(config.tts.providers),
+    aquestalkDir: config.tts.aquestalk.dir,
+    aquestalkDefaultVoice: config.tts.aquestalk.default_voice,
+    aquestalkSpeed: config.tts.aquestalk.speed,
     autosave: config.ui.autosave,
     enableTerminalOverlay: config.ui.terminal_overlay,
     timelineSnap: config.ui.timeline.snap,
@@ -352,6 +379,12 @@ export function applyAppSettings(config: VoixConfig, settings: AppSettings): Voi
   if (settings.ttsProviders !== undefined) {
     next.tts.providers = normalizeProviders(settings.ttsProviders);
   }
+  if (settings.aquestalkDir !== undefined)
+    next.tts.aquestalk.dir = settings.aquestalkDir;
+  if (settings.aquestalkDefaultVoice !== undefined)
+    next.tts.aquestalk.default_voice = settings.aquestalkDefaultVoice;
+  if (settings.aquestalkSpeed !== undefined)
+    next.tts.aquestalk.speed = settings.aquestalkSpeed;
   if (settings.voicevoxEndpoint !== undefined) {
     const endpoint = settings.voicevoxEndpoint.trim();
     const provider = next.tts.providers.find((entry) => entry.id === 'voicevox');
@@ -400,6 +433,9 @@ const ENV_PATHS: Record<string, string[]> = {
   VOIX_OLLAMA_MODEL: ['ai', 'ollama', 'model'],
   VOIX_OPENAI_ENDPOINT: ['ai', 'openai', 'endpoint'],
   VOIX_VOICEVOX_ENDPOINT: ['voicevoxEndpoint'],
+  VOIX_AQUESTALK_DIR: ['tts', 'aquestalk', 'dir'],
+  VOIX_AQUESTALK_VOICE: ['tts', 'aquestalk', 'default_voice'],
+  VOIX_AQUESTALK_SPEED: ['tts', 'aquestalk', 'speed'],
   VOIX_EXPORT_OUTPUT: ['export', 'output'],
   VOIX_EXPORT_FPS: ['export', 'fps'],
   VOIX_EXPORT_WIDTH: ['export', 'width'],
@@ -450,7 +486,7 @@ export function applyEnvOverrides(
   if (applied.VOIX_SAFE_MODE && !['1', '0', 'true', 'false', 'yes', 'no', 'on', 'off'].includes(applied.VOIX_SAFE_MODE.toLowerCase())) {
     warnings.push(`VOIX_SAFE_MODE=${applied.VOIX_SAFE_MODE} is not a boolean`);
   }
-  for (const key of ['VOIX_EXPORT_FPS', 'VOIX_EXPORT_WIDTH', 'VOIX_EXPORT_HEIGHT', 'VOIX_OVERLAY_FPS', 'VOIX_EXPORT_CRF', 'VOIX_EXPORT_KEEP_DAYS', 'VOIX_EXPORT_MIN_FREE_GB']) {
+  for (const key of ['VOIX_EXPORT_FPS', 'VOIX_EXPORT_WIDTH', 'VOIX_EXPORT_HEIGHT', 'VOIX_OVERLAY_FPS', 'VOIX_EXPORT_CRF', 'VOIX_EXPORT_KEEP_DAYS', 'VOIX_EXPORT_MIN_FREE_GB', 'VOIX_AQUESTALK_SPEED']) {
     if (key in applied && !Number.isFinite(Number(applied[key]))) {
       warnings.push(`${key}=${applied[key]} is not a number`);
     }
@@ -476,6 +512,9 @@ const LEGACY_FLAT_KEYS = [
   'remoteOpenAiEndpoint',
   'voicevoxEndpoint',
   'ttsProviders',
+  'aquestalkDir',
+  'aquestalkDefaultVoice',
+  'aquestalkSpeed',
   'exportOutputPath',
   'hardwareAcceleration',
   'exportFps',

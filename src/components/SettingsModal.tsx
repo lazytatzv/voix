@@ -48,6 +48,7 @@ import {
 import { clearAudioCache } from '../services/audioCache';
 import { ttsManager } from '../services/tts/TTSManager';
 import { VoicevoxProvider } from '../services/tts/VoicevoxProvider';
+import { AQUESTALK_VOICE_LIST } from '../services/tts/AquestalkProvider';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -227,6 +228,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const refreshTtsProviders = async () => {
     setIsPingingVoicevox(true);
+    // Apply the latest AquesTalk CLI settings before probing availability.
+    ttsManager.configureAquestalk(
+      settings.aquestalkDir,
+      settings.aquestalkDefaultVoice,
+      settings.aquestalkSpeed
+    );
     const list = ttsManager.getProviders();
     const updated = await Promise.all(
       list.map(async (p) => {
@@ -250,6 +257,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  /** Persist AquesTalk CLI settings to the running TTSManager (no restart needed). */
+  const applyAquestalkRuntime = (s: AppSettings) => {
+    ttsManager.configureAquestalk(s.aquestalkDir, s.aquestalkDefaultVoice, s.aquestalkSpeed);
+    void refreshTtsProviders();
+  };
+
   if (!isOpen) return null;
 
   const handleSaveAll = async () => {
@@ -257,6 +270,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setStatusMessage('Saving configuration to ~/.config/voix/config.yaml...');
     try {
       await saveSettingsToConfig(settings);
+      applyAquestalkRuntime(settings);
       localStorage.setItem('voix_video_change_behavior', videoChangeBehavior);
       onSettingsSaved?.(settings);
       const needsRestart = runtimeSignature(settings) !== loadedRuntimeSignature;
@@ -404,7 +418,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {[
                 { id: 'ai' as const, label: 'Script Engine', icon: Bot, badge: 'Optional' },
-                { id: 'tts' as const, label: 'TTS Audio Providers', icon: Volume2, badge: 'VOICEVOX' },
+                { id: 'tts' as const, label: 'TTS Audio Providers', icon: Volume2, badge: 'VOICEVOX / ゆっくり' },
                 { id: 'export' as const, label: 'Video & Rendering', icon: Film, badge: 'FFmpeg' },
                 { id: 'runtime' as const, label: 'Runtime & Safety', icon: Shield, badge: 'WebKit / IME' },
                 { id: 'dotfiles' as const, label: 'Dotfiles & Schema', icon: FolderOpen, badge: '~/.config' },
@@ -585,7 +599,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div>
                     <h4 className="text-sm font-semibold text-[#e3e3e3] mb-1">TTS Speech Providers</h4>
                     <p className="text-xs text-[#8e918f]">
-                      Connect to local or remote VOICEVOX engines for speech synthesis.
+                      Network engines (VOICEVOX / COEIROINK / AivisSpeech) or the offline
+                      AquesTalk.js CLI for ゆっくりボイス.
                     </p>
                   </div>
                   <button
@@ -630,6 +645,94 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   ))}
                 </div>
+
+                {/* AquesTalk.js — local yukkuri CLI */}
+                {(() => {
+                  const aq = ttsProviders.find((p) => p.id === 'aquestalk');
+                  const voices = AQUESTALK_VOICE_LIST;
+                  const activeVoice = settings.aquestalkDefaultVoice || 'f1';
+                  const speed = settings.aquestalkSpeed ?? 100;
+                  return (
+                    <div className="p-4 bg-[#18191b] rounded-2xl border border-[#282a2c] space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-[#e3e3e3] flex items-center gap-1.5">
+                          <Terminal className="w-3.5 h-3.5 text-amber-400" />
+                          AquesTalk.js — ゆっくりボイス (Local CLI)
+                        </span>
+                        <span className={`text-[11px] font-mono font-medium ${aq?.available ? 'text-emerald-400' : 'text-red-400'}`}>
+                          {aq?.available ? 'READY' : 'NOT FOUND'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#8e918f] leading-snug">
+                        <code className="text-[#8ab4f8]">synth.mjs</code> を使ってローカルで
+                        ゆっくり霊夢 / 魔理沙ボイスを合成します。ネットワーク不要。
+                      </p>
+
+                      <div>
+                        <label className="text-[11px] text-[#8e918f] block mb-1">CLI Directory (synth.mjs + node_modules)</label>
+                        <input
+                          type="text"
+                          value={settings.aquestalkDir || '~/yukkurier'}
+                          onChange={(e) => {
+                            const next = { ...settings, aquestalkDir: e.target.value };
+                            setSettings(next);
+                            applyAquestalkRuntime(next);
+                          }}
+                          placeholder="~/yukkurier"
+                          className="w-full bg-[#101113] border border-[#2e3135] focus:border-[#8ab4f8] rounded-xl px-3 py-2 text-xs font-mono text-[#e3e3e3] outline-none"
+                        />
+                        {!aq?.available && (
+                          <p className="text-[10px] text-amber-300 font-mono mt-1">
+                            {aq?.endpoint || '~/yukkurier'}/synth.mjs が見つかりません
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-[11px] text-[#8e918f] block mb-1">Default Voice</label>
+                          <select
+                            value={activeVoice}
+                            onChange={(e) => {
+                              const next = { ...settings, aquestalkDefaultVoice: e.target.value };
+                              setSettings(next);
+                              applyAquestalkRuntime(next);
+                            }}
+                            className="w-full bg-[#101113] border border-[#2e3135] focus:border-[#8ab4f8] rounded-xl px-3 py-2 text-xs text-[#e3e3e3] outline-none"
+                          >
+                            {voices.map((v) => (
+                              <option key={v.key} value={v.key}>
+                                {v.name} ({v.key})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-[#8e918f] block mb-1">
+                            Default Speed: <span className="text-[#8ab4f8] font-mono">{speed}</span>
+                            <span className="text-[#6f7276]"> (50-300, 100=標準)</span>
+                          </label>
+                          <input
+                            type="range"
+                            min={50}
+                            max={300}
+                            step={5}
+                            value={speed}
+                            onChange={(e) => {
+                              const next = { ...settings, aquestalkSpeed: Number(e.target.value) };
+                              setSettings(next);
+                              applyAquestalkRuntime(next);
+                            }}
+                            className="w-full accent-[#8ab4f8]"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-[#6f7276] font-mono leading-snug">
+                        キャラごとの声と速さは CharacterModal で上書きできます (ttsVoice + speedScale)。
+                      </p>
+                    </div>
+                  );
+                })()}
 
                 {/* Add Custom Engine */}
                 <div className="p-4 bg-[#18191b] rounded-2xl border border-[#282a2c] space-y-3">
@@ -778,7 +881,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={handleSaveRawJson}
-                      className="px-3 py-1 bg-[#004a77] hover:bg-[#005a92] text-[#c2e7ff] border border-[#005a92] text-xs font-medium rounded-none flex items-center gap-1.5 transition"
+                      className="px-3 py-1 bg-[#004a77] hover:bg-[#005a92] text-[#c2e7ff] border border-[#005a92] text-xs font-medium rounded-lg flex items-center gap-1.5 transition"
                     >
                       <Save className="w-3 h-3" />
                       Save File
@@ -1424,7 +1527,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               type="button"
               onClick={handleSaveAll}
               disabled={isSaving}
-              className="px-6 py-2 rounded-none text-xs font-semibold text-[#c2e7ff] bg-[#004a77] hover:bg-[#005a92] border border-[#005a92] active:scale-95 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+              className="px-6 py-2 rounded-xl text-xs font-semibold text-[#c2e7ff] bg-[#004a77] hover:bg-[#005a92] border border-[#005a92] active:scale-95 transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
             >
               {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
               Save All Preferences

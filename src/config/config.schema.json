@@ -163,6 +163,30 @@
             { "id": "coeiroink", "name": "COEIROINK", "endpoint": "http://localhost:50032", "enabled": true },
             { "id": "aivis", "name": "AivisSpeech", "endpoint": "http://localhost:10101", "enabled": true }
           ]
+        },
+        "aquestalk": {
+          "type": "object",
+          "description": "AquesTalk.js (ゆっくりボイス) local CLI synthesizer.",
+          "additionalProperties": true,
+          "properties": {
+            "dir": {
+              "type": "string",
+              "description": "Directory containing synth.mjs + node_modules (AquesTalk.js CLI).",
+              "default": "~/yukkurier"
+            },
+            "default_voice": {
+              "type": "string",
+              "enum": ["f1", "f2", "m1", "m2", "jgr", "imd1", "dvd", "r1"],
+              "default": "f1"
+            },
+            "speed": {
+              "type": "integer",
+              "minimum": 50,
+              "maximum": 300,
+              "description": "AquesTalk speed value (100 = normal).",
+              "default": 100
+            }
+          }
         }
       }
     },

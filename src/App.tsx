@@ -58,6 +58,7 @@ import {
 } from './types';
 import { defaultCharacters } from './utils/defaultCharacters';
 import { ttsManager } from './services/tts/TTSManager';
+import { aquestalkSpeakerIdForCharacter } from './services/tts/AquestalkProvider';
 import { VoicevoxProvider } from './services/tts/VoicevoxProvider';
 import {
   autosaveProject,
@@ -690,7 +691,7 @@ export function App() {
         // key no longer matches and the clip must be synthesized again.
         const expectedKey = ttsManager.getCacheKey(
           character.ttsProviderId,
-          character.speakerId,
+          aquestalkSpeakerIdForCharacter(character) ?? character.speakerId,
           item.text,
           buildVoiceTtsOptions(item)
         );
@@ -714,7 +715,7 @@ export function App() {
           }
           const result = await ttsManager.synthesize(
             character.ttsProviderId,
-            character.speakerId,
+            aquestalkSpeakerIdForCharacter(character) ?? character.speakerId,
             item.text,
             buildVoiceTtsOptions(item),
             !force
@@ -1156,6 +1157,11 @@ export function App() {
           new VoicevoxProvider('voicevox', 'VOICEVOX', settings.voicevoxEndpoint)
         );
       }
+      ttsManager.configureAquestalk(
+        settings.aquestalkDir,
+        settings.aquestalkDefaultVoice,
+        settings.aquestalkSpeed
+      );
       (settings.ttsProviders || []).forEach((provider) => {
         if (!provider.id || !provider.endpoint) return;
         ttsManager.registerProvider(
@@ -2446,7 +2452,7 @@ export function App() {
         try {
           const result = await ttsManager.synthesize(
             character.ttsProviderId,
-            character.speakerId,
+            aquestalkSpeakerIdForCharacter(character) ?? character.speakerId,
             lineText,
             { speedScale: 1, pitchScale: 0 }
           );
@@ -2501,7 +2507,7 @@ export function App() {
         try {
           const result = await ttsManager.synthesize(
             character.ttsProviderId,
-            character.speakerId,
+            aquestalkSpeakerIdForCharacter(character) ?? character.speakerId,
             line.text,
             { speedScale: 1, pitchScale: 0 }
           );
@@ -2646,7 +2652,7 @@ export function App() {
       try {
         const result = await ttsManager.synthesize(
           character.ttsProviderId,
-          character.speakerId,
+          aquestalkSpeakerIdForCharacter(character) ?? character.speakerId,
           line.text,
           { speedScale: speed, pitchScale: pitch }
         );

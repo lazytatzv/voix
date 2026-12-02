@@ -1397,6 +1397,58 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                       </select>
                     </Field>
                   </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Per-char animation">
+                      <select
+                        value={text.charAnimation || 'none'}
+                        onChange={(e) =>
+                          patch({
+                            charAnimation: e.target.value as TextItem['charAnimation'],
+                          } as Partial<TimelineItem>)
+                        }
+                        className={inputClass}
+                      >
+                        <option value="none">none</option>
+                        <option value="wave">wave (ゆらゆら)</option>
+                        <option value="pop">pop (ぽこっ)</option>
+                        <option value="bounce">bounce</option>
+                      </select>
+                    </Field>
+                    {text.charAnimation && text.charAnimation !== 'none' && (
+                      <>
+                        <NumberField
+                          label="Amplitude (px)"
+                          value={text.charAnimationAmplitude ?? 4}
+                          step={0.5}
+                          min={0}
+                          max={30}
+                          onChange={(value) =>
+                            patch({ charAnimationAmplitude: value } as Partial<TimelineItem>)
+                          }
+                        />
+                        <NumberField
+                          label="Speed"
+                          value={text.charAnimationSpeed ?? 0.8}
+                          step={0.05}
+                          min={0.1}
+                          max={4}
+                          onChange={(value) =>
+                            patch({ charAnimationSpeed: value } as Partial<TimelineItem>)
+                          }
+                        />
+                        <NumberField
+                          label="Delay (s/char)"
+                          value={text.charAnimationDelay ?? 0.045}
+                          step={0.005}
+                          min={0}
+                          max={0.5}
+                          onChange={(value) =>
+                            patch({ charAnimationDelay: value } as Partial<TimelineItem>)
+                          }
+                        />
+                      </>
+                    )}
+                  </div>
                   <p className="text-[10px] text-[#6f7276] font-mono">
                     Character reveal / hide animation. 0 shows or hides instantly; 0.05 is a
                     readable typewriter pace. Hide runs backwards from the item end.

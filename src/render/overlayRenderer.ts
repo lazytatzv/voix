@@ -11,6 +11,8 @@ import { isTrackVisible } from '../utils/tracks';
 import { resolveExpressionAt } from '../utils/expressionTimeline';
 import { resolveBackgroundMotion } from '../utils/backgroundMotion';
 import { planVisualLayers, VisualLayerItem } from './visualLayers';
+import { charAnimationState, characterIdleState, characterPhaseSeed } from './charAnimation';
+import type { TextCharAnimation } from '../types';
 
 export interface OverlayRenderOptions {
   width: number;
@@ -159,6 +161,14 @@ interface StyledTextOptions {
   reveal?: TextRevealTiming;
   /** Scaling factor relative to 1080p reference height. */
   resolutionScale?: number;
+  /** Cute per-character motion for hand-lettered headings. */
+  charAnimation?: {
+    type: TextCharAnimation;
+    elapsed: number;
+    amplitude?: number;
+    speed?: number;
+    delay?: number;
+  };
 }
 
 /**
@@ -425,6 +435,56 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
     ctx.translate(-centerX, -centerY);
   }
 
+  // Rounded subtitle bubble. Drawn after the item transform so it scales and
+  // rotates with the text during enter animations.
+  const bubble = style.bubble;
+  if (bubble?.enabled) {
+    const rs = options.resolutionScale ?? 1;
+    const padX = (bubble.paddingX ?? 36) * rs;
+    const padY = (bubble.paddingY ?? 18) * rs;
+    ctx.font = font;
+    let maxLineWidth = 0;
+    for (const line of lines) {
+      maxLineWidth = Math.max(
+        maxLineWidth,
+        ctx.measureText(getSubtitleDisplayText(line)).width
+      );
+    }
+    const bubbleW = Math.min(options.maxWidth, maxLineWidth + padX * 2);
+    const bubbleH = totalHeight + (style.fontSize || 48) + padY * 2;
+    const bubbleX =
+      align === 'center'
+        ? centerX - bubbleW / 2
+        : align === 'left'
+          ? centerX - options.maxWidth / 2
+          : centerX + options.maxWidth / 2 - bubbleW;
+    const bubbleY = centerY - bubbleH / 2;
+    const radius = Math.min((bubble.radius ?? 30) * rs, bubbleH / 2);
+    ctx.save();
+    if (bubble.shadow !== false) {
+      ctx.shadowColor = 'rgba(30, 60, 100, 0.20)';
+      ctx.shadowBlur = 20 * rs;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 7 * rs;
+    }
+    ctx.fillStyle = bubble.fillColor || '#fffdf8';
+    roundRectPath(ctx, bubbleX, bubbleY, bubbleW, bubbleH, radius);
+    ctx.fill();
+    ctx.restore();
+    const borderWidth = (bubble.borderWidth ?? 4) * rs;
+    if (borderWidth > 0) {
+      ctx.save();
+      ctx.lineWidth = borderWidth;
+      ctx.strokeStyle = bubble.borderColor || '#7cc7ff';
+      roundRectPath(ctx, bubbleX, bubbleY, bubbleW, bubbleH, radius);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  const charAnim = options.charAnimation;
+  const animateChars = Boolean(charAnim && charAnim.type !== 'none');
+
   lines.forEach((_lineText, lineIndex) => {
     const lineY = blockTop + lineIndex * lineHeight;
     const tokens: PronunciationToken[] = lineTokens[lineIndex];
@@ -528,7 +588,60 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
         const drawX = cursor + prefixWidth;
 
         ctx.font = font;
-        if (drawText) {
+        if (drawText && animateChars && charAnim) {
+          // Per-character path: each glyph gets its own transform so the
+          // heading can wave or pop letter by letter. Character advances are
+          // normalised to the shaped token width so the line stays aligned.
+          const startOffset = revealRange
+            ? Math.max(0, revealRange.start - tokenStart)
+            : 0;
+          const endOffset = revealRange
+            ? Math.min(tokenLength, revealRange.end - tokenStart)
+            : tokenLength;
+          const charWidths = tokenChars.map((char) => ctx.measureText(char).width);
+          const totalCharWidth =
+            charWidths.reduce((sum, width) => sum + width, 0) || 1;
+          const widthScale = tokenWidth / totalCharWidth;
+          let charCursor = cursor;
+          for (let charIndex = 0; charIndex < tokenLength; charIndex += 1) {
+            const charWidth = charWidths[charIndex] * widthScale;
+            const char = tokenChars[charIndex];
+            const visible = charIndex >= startOffset && charIndex < endOffset;
+            if (visible && char.trim()) {
+              const state = charAnimationState(
+                charAnim.type,
+                charAnim.elapsed,
+                tokenStart + charIndex,
+                charAnim.amplitude,
+                charAnim.speed,
+                charAnim.delay
+              );
+              ctx.save();
+              ctx.translate(
+                charCursor + charWidth / 2 + state.offsetX,
+                lineY + state.offsetY
+              );
+              if (state.rotation) ctx.rotate((state.rotation * Math.PI) / 180);
+              if (state.scale !== 1) ctx.scale(state.scale, state.scale);
+              ctx.textAlign = 'center';
+              if (mode === 'outerStroke') {
+                ctx.lineWidth = style.outerStrokeWidth || 0;
+                ctx.strokeStyle = style.outerStrokeColor || 'transparent';
+                if (ctx.lineWidth > 0) ctx.strokeText(char, 0, 0);
+              } else if (mode === 'innerStroke') {
+                ctx.lineWidth = style.strokeWidth || 0;
+                ctx.strokeStyle = style.strokeColor || 'transparent';
+                if (ctx.lineWidth > 0) ctx.strokeText(char, 0, 0);
+              } else {
+                ctx.fillStyle = token.highlightColor || style.textColor || '#ffffff';
+                ctx.fillText(char, 0, 0);
+              }
+              ctx.restore();
+            }
+            charCursor += charWidth;
+          }
+          ctx.textAlign = 'left';
+        } else if (drawText) {
           if (mode === 'outerStroke') {
             ctx.lineWidth = style.outerStrokeWidth || 0;
             ctx.strokeStyle = style.outerStrokeColor || 'transparent';
@@ -711,33 +824,71 @@ interface CharacterSprite {
 
 /**
  * Vowel spoken at a given offset into a voice line, or null while the mouth
- * is closed (silence, nasal consonants, the 50ms tail of each phoneme).
- * When VOICEVOX phoneme timings are available we follow the actual vowels;
- * otherwise fall back to the original rhythmic flap, reported as 'a'.
+ * is closed (silence, nasal consonants, the release tail of a long vowel).
+ * When VOICEVOX/AquesTalk phoneme timings are available we follow the actual
+ * vowels — smoothed so the mouth never flickers per-mora; otherwise fall back
+ * to the original rhythmic flap, reported as 'a'.
  */
+
+interface MouthSegment {
+  time: number;
+  end: number;
+  vowel: 'a' | 'i' | 'u' | 'e' | 'o' | null;
+}
+
+const mouthTimelineCache = new WeakMap<object, MouthSegment[]>();
+
+/** Vowels shorter than this keep the previous mouth (no per-mora flicker). */
+const MIN_VOWEL_HOLD = 0.11;
+/** Long vowels release (mouth closes) slightly before the next one starts. */
+const MOUTH_RELEASE = 0.05;
+
+function mouthTimelineFor(voice: VoiceItem | undefined): MouthSegment[] | null {
+  const phonemes = voice?.phonemes as Array<{ time: number; vowel: string }> | undefined;
+  if (!phonemes || phonemes.length === 0) return null;
+  const cached = mouthTimelineCache.get(voice as object);
+  if (cached) return cached;
+
+  const segments: MouthSegment[] = [];
+  for (let index = 0; index < phonemes.length; index += 1) {
+    const phoneme = phonemes[index];
+    const start = phoneme.time;
+    const end = index + 1 < phonemes.length ? phonemes[index + 1].time : start + 0.3;
+    const vowel = (['a', 'i', 'u', 'e', 'o'] as const).includes(phoneme.vowel as 'a')
+      ? (phoneme.vowel as 'a' | 'i' | 'u' | 'e' | 'o')
+      : null;
+    const previous = segments[segments.length - 1];
+    if (previous && previous.vowel === vowel) {
+      previous.end = end; // merge runs of the same vowel
+      continue;
+    }
+    if (previous && end - start < MIN_VOWEL_HOLD) {
+      previous.end = end; // too brief to articulate: hold the previous mouth
+      continue;
+    }
+    segments.push({ time: start, end, vowel });
+  }
+  mouthTimelineCache.set(voice as object, segments);
+  return segments;
+}
+
 function currentVowelAt(voice: VoiceItem | undefined, localTime: number): 'a' | 'i' | 'u' | 'e' | 'o' | null {
-  const phonemes = voice?.phonemes;
-  if (!phonemes || phonemes.length === 0) {
+  const timeline = mouthTimelineFor(voice);
+  if (!timeline) {
     return Math.floor(localTime * 6.5) % 4 !== 0 ? 'a' : null;
   }
-  if (localTime < phonemes[0].time - 0.02) return null;
-  let current = phonemes[0];
-  let next = phonemes[1];
-  for (let index = 0; index < phonemes.length; index += 1) {
-    if (phonemes[index].time <= localTime) {
-      current = phonemes[index];
-      next = phonemes[index + 1];
-    } else {
-      next = phonemes[index];
-      break;
+  if (localTime < timeline[0].time - 0.02) return null;
+  for (const segment of timeline) {
+    if (localTime >= segment.time && localTime < segment.end) {
+      if (segment.vowel === null) return null;
+      // Natural articulation: release long vowels just before they end.
+      if (segment.end - segment.time > 0.14 && segment.end - localTime < MOUTH_RELEASE) {
+        return null;
+      }
+      return segment.vowel;
     }
   }
-  if (current.vowel === 'n' || current.vowel === 'N' || current.vowel === 'pau') return null;
-  if (next && next.time - localTime < 0.05) return null;
-  if (['a', 'i', 'u', 'e', 'o'].includes(current.vowel)) {
-    return current.vowel as 'a' | 'i' | 'u' | 'e' | 'o';
-  }
-  return 'a';
+  return null;
 }
 
 /**
@@ -890,6 +1041,21 @@ function computeCharacterLayout(
     kfRotation = kf.rotation;
     alpha *= kf.opacity;
   }
+
+  // Gentle continuous idle motion keeps the tachie alive without distracting
+  // from the lip sync. Amplitudes are authored at 1080p and scale with output.
+  const idle = characterIdleState(
+    char.idleMotion,
+    time,
+    characterPhaseSeed(char.id),
+    char.idleMotionAmount,
+    char.idleMotionSpeed
+  );
+  const pixelScale = height / 1080;
+  animOffsetX += idle.offsetX * pixelScale;
+  animOffsetY += idle.offsetY * pixelScale;
+  animScale *= idle.scale;
+  kfRotation += idle.rotation;
 
   const baseScale = (charVoice?.scale ?? char.scale ?? 1) * animScale;
   const contentSource = idleImg && idleImg.naturalWidth ? idleImg : activeImg;
@@ -1233,6 +1399,16 @@ function drawTextItem(
             hideDirection: item.hideDirection,
           }
         : undefined,
+    charAnimation:
+      item.charAnimation && item.charAnimation !== 'none'
+        ? {
+            type: item.charAnimation,
+            elapsed: Math.max(0, time - item.startTime),
+            amplitude: item.charAnimationAmplitude,
+            speed: item.charAnimationSpeed,
+            delay: item.charAnimationDelay,
+          }
+        : undefined,
   });
   ctx.restore();
 }
@@ -1395,7 +1571,7 @@ export function drawOverlayFrame(ctx: CanvasRenderingContext2D, options: Overlay
           style,
           centerX: ((style.xOffsetPercent ?? 50) / 100) * width,
           centerY: ((100 - (style.yOffsetPercent ?? 10)) / 100) * height,
-          maxWidth: width * 0.90,
+          maxWidth: width * ((style.maxWidthPercent ?? 90) / 100),
           align: style.align || 'center',
           opacity: motion.alpha,
           offsetX: motion.offsetX,

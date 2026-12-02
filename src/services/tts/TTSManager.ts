@@ -1,4 +1,5 @@
 import { TTSOptions, TTSProvider, VoicevoxProvider } from './VoicevoxProvider';
+import { AquestalkProvider } from './AquestalkProvider';
 import { Speaker, PhonemeTiming } from '../../types';
 import { makeCacheKey } from '../../utils/hash';
 import {
@@ -30,14 +31,29 @@ export class TTSManager {
 
     const aivis = new VoicevoxProvider('aivis', 'AivisSpeech (localhost:10101)', 'http://localhost:10101');
     this.providers.set(aivis.id, aivis);
+
+    // AquesTalk.js (ゆっくりボイス) — local node CLI, configured via Settings.
+    this.providers.set('aquestalk', new AquestalkProvider());
   }
 
   registerProvider(provider: TTSProvider) {
     this.providers.set(provider.id, provider);
   }
 
+  /** Apply AquesTalk.js CLI settings (dir / default voice / speed) from config. */
+  configureAquestalk(dir?: string, defaultVoice?: string, speed?: number) {
+    const provider = this.providers.get('aquestalk');
+    if (provider instanceof AquestalkProvider) {
+      provider.configure(
+        dir || provider.endpoint,
+        defaultVoice || provider.defaultVoice,
+        speed ?? provider.defaultSpeed
+      );
+    }
+  }
+
   unregisterProvider(id: string) {
-    if (['voicevox', 'coeiroink', 'aivis'].includes(id)) return;
+    if (['voicevox', 'coeiroink', 'aivis', 'aquestalk'].includes(id)) return;
     this.providers.delete(id);
   }
 
@@ -55,8 +71,14 @@ export class TTSManager {
       Array.from(this.providers.values()).map(async (provider) => {
         try {
           const available = await provider.isAvailable();
-          // For primary providers (voicevox and coeiroink), provide catalog speakers even if engine is offline
-          if (!available && provider.id !== 'voicevox' && provider.id !== 'coeiroink') return null;
+          // For primary providers, provide catalog speakers even if engine is offline
+          if (
+            !available &&
+            provider.id !== 'voicevox' &&
+            provider.id !== 'coeiroink' &&
+            provider.id !== 'aquestalk'
+          )
+            return null;
           const speakers = await provider.getSpeakers();
           if (speakers.length === 0) return null;
           return {
