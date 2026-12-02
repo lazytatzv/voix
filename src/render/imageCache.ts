@@ -88,6 +88,13 @@ export function getCachedImage(src?: string | null): HTMLImageElement | null {
   return img && img.complete && img.naturalWidth > 0 ? img : null;
 }
 
+/** プロジェクト切り替え時に画像キャッシュを完全にクリアして stale sprites の混入を防ぐ */
+export function clearImageCache(): void {
+  cache.clear();
+  loading.clear();
+  contentBoundsCache.clear();
+}
+
 export async function loadImage(src?: string | null): Promise<HTMLImageElement | null> {
   if (!src) return null;
   const cached = getCachedImage(src);
