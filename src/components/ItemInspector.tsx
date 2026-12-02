@@ -47,6 +47,7 @@ import { ItemPreset, deletePreset, listPresets, savePreset } from '../services/p
 import { BLEND_MODES } from '../render/blendModes';
 import { SOUND_EFFECT_PRESETS, soundEffectManager } from '../utils/soundEffects';
 import { tuneVoiceWithAI, VOICE_TONE_PRESETS } from '../utils/voiceTonePresets';
+import { proposeItemMotion } from '../services/aiService';
 
 interface ItemInspectorProps {
   isOpen: boolean;
@@ -644,6 +645,8 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
 }) => {
   const [terminalCmd, setTerminalCmd] = useState('');
   const [terminalOutput, setTerminalOutput] = useState('');
+  const [aiProposing, setAiProposing] = useState(false);
+  const [aiProposalNote, setAiProposalNote] = useState('');
 
   useEffect(() => {
     if (item?.type === 'voice') {
@@ -848,6 +851,67 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                       placeholder="Leave empty to use the dialogue text"
                     />
                   </Field>
+                  {/* Per-line subtitle tweaks layered over the character preset. */}
+                  {(() => {
+                    const speaker = characters.find((c) => c.id === voice.characterId);
+                    const ov = voice.subtitleOverride ?? {};
+                    const eff = {
+                      fontSize: ov.fontSize ?? speaker?.subtitleStyle?.fontSize ?? 44,
+                      textColor: ov.textColor ?? speaker?.subtitleStyle?.textColor ?? '#24406b',
+                      yOffsetPercent: ov.yOffsetPercent ?? speaker?.subtitleStyle?.yOffsetPercent ?? 10,
+                      bubbleBorderColor:
+                        ov.bubbleBorderColor ?? speaker?.subtitleStyle?.bubble?.borderColor ?? '#f06a9a',
+                    };
+                    const setOv = (part: NonNullable<VoiceItem['subtitleOverride']>) =>
+                      patch({ subtitleOverride: { ...ov, ...part } } as Partial<TimelineItem>);
+                    return (
+                      <div className="col-span-2 border border-[#242629] rounded-sm p-2.5 bg-[#111214]">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-[#808388]">
+                            Subtitle tweaks — this line only
+                          </span>
+                          {voice.subtitleOverride && (
+                            <button
+                              type="button"
+                              onClick={() => patch({ subtitleOverride: undefined } as Partial<TimelineItem>)}
+                              className="text-[10px] px-1.5 py-0.5 rounded hover:bg-[#242629] text-[#8e918f] font-mono"
+                              title="Reset to the character's subtitle style"
+                            >
+                              reset
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <NumberField
+                            label="Size"
+                            value={eff.fontSize}
+                            step={2}
+                            min={16}
+                            max={96}
+                            onChange={(value) => setOv({ fontSize: value })}
+                          />
+                          <NumberField
+                            label="Y position (%)"
+                            value={eff.yOffsetPercent}
+                            step={0.5}
+                            min={0}
+                            max={40}
+                            onChange={(value) => setOv({ yOffsetPercent: value })}
+                          />
+                          <ColorField
+                            label="Text color"
+                            value={eff.textColor}
+                            onChange={(value) => setOv({ textColor: value })}
+                          />
+                          <ColorField
+                            label="Bubble border"
+                            value={eff.bubbleBorderColor}
+                            onChange={(value) => setOv({ bubbleBorderColor: value })}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <Field label="Expression">
                     <select
                       value={voice.expression || 'default'}
@@ -967,6 +1031,67 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                       <option value="fade">Fade</option>
                     </select>
                   </Field>
+                  {/* AI proposes motion + subtitle tweaks for this line and
+                      applies them in one click (Gemini when a key is set,
+                      deterministic heuristics otherwise). */}
+                  <div className="col-span-2">
+                    <button
+                      type="button"
+                      disabled={aiProposing}
+                      onClick={async () => {
+                        if (!item) return;
+                        setAiProposing(true);
+                        setAiProposalNote('');
+                        try {
+                          const speaker = characters.find((c) => c.id === voice.characterId);
+                          const proposal = await proposeItemMotion({
+                            itemType: 'voice',
+                            text: voice.text,
+                            subtitleText: voice.subtitleText,
+                            duration: voice.duration,
+                            characterName: speaker?.name,
+                            expressionNotes: (
+                              speaker as (typeof speaker & { expressionNotes?: Record<string, string> }) | undefined
+                            )?.expressionNotes,
+                            apiKey: localStorage.getItem('gemini_api_key') || undefined,
+                          });
+                          patch({
+                            ...(proposal.anim ? { anim: proposal.anim } : {}),
+                            ...(proposal.expression ? { expression: proposal.expression } : {}),
+                            ...(proposal.subtitleOverride && Object.keys(proposal.subtitleOverride).length
+                              ? { subtitleOverride: proposal.subtitleOverride as VoiceItem['subtitleOverride'] }
+                              : {}),
+                            ...(proposal.keyframes && proposal.keyframes.length >= 2
+                              ? {
+                                  keyframes: proposal.keyframes.map((k, i) => ({
+                                    id: `ai-kf-${i}`,
+                                    time: k.time,
+                                    x: k.x,
+                                    y: k.y,
+                                    scale: k.scale,
+                                    rotation: k.rotation,
+                                  })),
+                                }
+                              : {}),
+                          } as Partial<TimelineItem>);
+                          setAiProposalNote(proposal.notes || '提案を適用しました');
+                        } catch (err) {
+                          console.warn(err);
+                          setAiProposalNote('提案の取得に失敗しました');
+                        } finally {
+                          setAiProposing(false);
+                        }
+                      }}
+                      className="w-full px-2 py-1.5 rounded-md bg-violet-500/10 hover:bg-violet-500/20 disabled:opacity-50 border border-violet-500/30 text-violet-300 text-[10px] font-mono flex items-center justify-center gap-1.5 transition"
+                      title="AI proposes motion, expression and subtitle tweaks for this line and applies them"
+                    >
+                      <Sparkles className="w-3 h-3 text-violet-400" />
+                      {aiProposing ? 'AI thinking…' : 'AI Propose (動き・表情・字幕)'}
+                    </button>
+                    {aiProposalNote && (
+                      <p className="mt-1 text-[10px] text-[#8e918f] font-mono leading-relaxed">{aiProposalNote}</p>
+                    )}
+                  </div>
                   <div className="col-span-2 pt-1 pb-1">
                     <div className="flex items-center justify-between mb-1.5">
                       <span className="text-[10px] font-mono text-[#808388] uppercase tracking-wider">

@@ -43,6 +43,186 @@ export interface ExistingDialogueLine {
 
 export type AiProviderType = 'gemini' | 'remote_ollama' | 'remote_openai' | 'local_persona';
 
+// ---------------------------------------------------------------------------
+// Motion / styling proposal ("AI, make this line pop")
+// ---------------------------------------------------------------------------
+
+export interface MotionKeyframeProposal {
+  time: number;
+  x?: number;
+  y?: number;
+  scale?: number;
+  rotation?: number;
+}
+
+export interface MotionStyleProposal {
+  /** Character in/out preset (bounce/pop/slide/fade/shake/nod/none). */
+  anim?: string;
+  /** Expression to switch to (only for voice items). */
+  expression?: string;
+  /** Per-line subtitle tweaks applied over the character's subtitleStyle. */
+  subtitleOverride?: Partial<{
+    fontSize: number;
+    textColor: string;
+    yOffsetPercent: number;
+    bubbleBorderColor: string;
+  }>;
+  /** Transform keyframes (times are relative to the item start, in seconds). */
+  keyframes?: MotionKeyframeProposal[];
+  /** One-line Japanese explanation of the intent. */
+  notes?: string;
+}
+
+/** Deterministic fallback used when no API key is configured. */
+export function proposeMotionLocally(input: {
+  itemType: string;
+  text?: string;
+  duration: number;
+}): MotionStyleProposal {
+  const text = input.text ?? '';
+  const excited = /[！!?？]{1,}|\?|わよ|だぜ|すご|やば|えっ/.test(text);
+  const question = /[？?]/.test(text);
+  const d = Math.max(0.5, Math.min(input.duration || 4, 12));
+  if (excited) {
+    return {
+      anim: 'pop',
+      expression: question ? 'shock' : 'smile',
+      keyframes: [
+        { time: 0, scale: 1, y: 0 },
+        { time: Math.min(0.4, d / 3), scale: 1.14, y: -2 },
+        { time: Math.min(0.8, d / 2), scale: 1, y: 0 },
+      ],
+      notes: '盛り上げたい行なので、飛び出すポップ動き+驚き顔にしました。',
+    };
+  }
+  return {
+    anim: 'nod',
+    keyframes: [
+      { time: 0, y: 0 },
+      { time: Math.min(0.6, d / 2), y: -1.2 },
+      { time: Math.min(1.2, d), y: 0 },
+    ],
+    notes: '落ち着いた説明行なので、うなずき程度の小さな動きにしました。',
+  };
+}
+
+/**
+ * Ask the AI to propose motion/styling for a single item (character move,
+ * expression, subtitle tweaks). Returns a validated, conservative proposal.
+ */
+export async function proposeItemMotion(input: {
+  itemType: 'voice' | 'text' | 'image' | 'shape';
+  text?: string;
+  subtitleText?: string;
+  duration: number;
+  characterName?: string;
+  expressionNotes?: Record<string, string>;
+  apiKey?: string;
+}): Promise<MotionStyleProposal> {
+  if (!input.apiKey?.trim()) return proposeMotionLocally(input);
+
+  const notes = input.expressionNotes
+    ? Object.entries(input.expressionNotes)
+        .map(([k, v]) => `      ${k}: ${v}`)
+        .join('\n')
+    : '';
+
+  const prompt = `あなたはゆっくり解説動画の演出家です。次の 1 アイテム（セリフ/テロップ）に、
+派手すぎない自然な動きと装飾を提案してください。JSON のみを出力（説明文やコードフェンス禁止）。
+
+# アイテム情報
+- 種類: ${input.itemType}
+- 長さ: ${input.duration.toFixed(1)} 秒
+- 話者: ${input.characterName ?? 'なし'}
+- テキスト: 「${(input.subtitleText || input.text || '').slice(0, 80)}」
+
+# 表情の使い分け（このキャラの設定）
+${notes || '      (なし: default/smile/shock/trouble/angry の常識的使い分け)'}
+
+# 出力 JSON スキーマ
+{
+  "anim": "bounce|pop|slide|fade|shake|nod|none のどれか（なければ none）",
+  "expression": "default|smile|shock|trouble|angry のどれか（voice のみ。テキスト内容から判断）",
+  "subtitleOverride": {
+    "fontSize": 30-64 の整数（省略可。通常は変更しない）,
+    "textColor": "#rrggbb（省略可）",
+    "yOffsetPercent": 0-30 の数値（省略可）,
+    "bubbleBorderColor": "#rrggbb（話者色が既にあるので通常は変更しない）"
+  },
+  "keyframes": [
+    {"time": 0, "x": -10〜10, "y": -10〜10, "scale": 0.8-1.3, "rotation": -15〜15}
+  ],
+  "notes": "意図を一行で日本語で"
+}
+
+# ルール
+- keyframes は 2〜4 個。time は 0 からアイテム長の範囲。最後は必ず元の位置に戻す（x,y 0 / scale 1）
+- 派手な動きは作品のノイズになる。盛り上げたい行だけ小さく動かす
+- 動かす必要がないと判断したら keyframes を空配列にしてよい`;
+
+  const models = ['gemini-2.5-flash', 'gemini-3.5-flash'];
+  for (const model of models) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${input.apiKey.trim()}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.4 },
+          }),
+        }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      const output: string = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      const match = output.match(/\{[\s\S]*\}/);
+      if (!match) continue;
+      const parsed = JSON.parse(match[0]) as MotionStyleProposal;
+      const proposal: MotionStyleProposal = {};
+      if (typeof parsed.anim === 'string' && /^[a-z-]+$/.test(parsed.anim)) proposal.anim = parsed.anim;
+      if (typeof parsed.expression === 'string') proposal.expression = parsed.expression;
+      if (parsed.subtitleOverride && typeof parsed.subtitleOverride === 'object') {
+        const so: MotionStyleProposal['subtitleOverride'] = {};
+        const src = parsed.subtitleOverride as Record<string, unknown>;
+        const num = (v: unknown, lo: number, hi: number) => {
+          const n = Number(v);
+          return Number.isFinite(n) && n >= lo && n <= hi ? n : undefined;
+        };
+        const color = (v: unknown) =>
+          typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : undefined;
+        so.fontSize = num(src.fontSize, 20, 72);
+        so.yOffsetPercent = num(src.yOffsetPercent, 0, 30);
+        so.textColor = color(src.textColor);
+        so.bubbleBorderColor = color(src.bubbleBorderColor);
+        if (Object.values(so).some((v) => v !== undefined)) proposal.subtitleOverride = so;
+      }
+      if (Array.isArray(parsed.keyframes)) {
+        const keys = parsed.keyframes
+          .filter((k) => k && Number.isFinite(Number(k.time)) && Number(k.time) >= 0)
+          .slice(0, 8)
+          .map((k, i) => ({
+            id: `ai-kf-${i}`,
+            time: Math.max(0, Number(k.time)),
+            x: Number.isFinite(Number(k.x)) ? Number(k.x) : undefined,
+            y: Number.isFinite(Number(k.y)) ? Number(k.y) : undefined,
+            scale: Number.isFinite(Number(k.scale)) ? Math.max(0.5, Math.min(1.5, Number(k.scale))) : undefined,
+            rotation: Number.isFinite(Number(k.rotation)) ? Math.max(-30, Math.min(30, Number(k.rotation))) : undefined,
+          }));
+        if (keys.length >= 2) proposal.keyframes = keys;
+      }
+      if (typeof parsed.notes === 'string') proposal.notes = parsed.notes.slice(0, 120);
+      if (proposal.anim || proposal.keyframes || proposal.subtitleOverride || proposal.expression) {
+        return proposal;
+      }
+    } catch (err) {
+      console.warn(`proposeItemMotion: ${model} failed`, err);
+    }
+  }
+  return proposeMotionLocally(input);
+}
+
 export interface GenerateFullScriptRequest {
   topic: string;
   characters: (Character | { id: string; name: string; avatar?: CharacterAvatar; ttsProviderId?: string })[];

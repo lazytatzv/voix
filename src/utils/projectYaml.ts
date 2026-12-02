@@ -250,6 +250,39 @@ function normalizeMarker(raw: unknown, index: number): Marker | null {
   };
 }
 
+/** Per-line subtitle tweaks on a voice item (partial; all keys optional). */
+function normalizeSubtitleOverride(raw: unknown):
+  | (Partial<
+      Pick<
+        SubtitleStyle,
+        'fontSize' | 'textColor' | 'yOffsetPercent' | 'xOffsetPercent' | 'lineHeight' | 'letterSpacing'
+      >
+    > & { bubbleBorderColor?: string })
+  | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rec = asRecord(raw);
+  const num = (value: unknown, min: number, max: number) => {
+    if (value === undefined || !Number.isFinite(Number(value))) return undefined;
+    return Math.max(min, Math.min(max, Number(value)));
+  };
+  const out: NonNullable<VoiceItem['subtitleOverride']> = {};
+  const fontSize = num(rec.fontSize, 16, 96);
+  if (fontSize !== undefined) out.fontSize = fontSize;
+  const lineHeight = num(rec.lineHeight, 0.8, 2.5);
+  if (lineHeight !== undefined) out.lineHeight = lineHeight;
+  const letterSpacing = num(rec.letterSpacing, -4, 20);
+  if (letterSpacing !== undefined) out.letterSpacing = letterSpacing;
+  const yOffsetPercent = num(rec.yOffsetPercent, 0, 40);
+  if (yOffsetPercent !== undefined) out.yOffsetPercent = yOffsetPercent;
+  const xOffsetPercent = num(rec.xOffsetPercent, -40, 40);
+  if (xOffsetPercent !== undefined) out.xOffsetPercent = xOffsetPercent;
+  if (typeof rec.textColor === 'string' && rec.textColor) out.textColor = rec.textColor;
+  if (typeof rec.bubbleBorderColor === 'string' && rec.bubbleBorderColor) {
+    out.bubbleBorderColor = rec.bubbleBorderColor;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function normalizeBubble(raw: unknown): SubtitleBubbleStyle | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const rec = asRecord(raw);
@@ -438,6 +471,7 @@ function normalizeItem(raw: unknown, index: number): TimelineItem | null {
       anim: rec.anim ? String(rec.anim) : undefined,
       flipH: typeof rec.flipH === 'boolean' ? rec.flipH : undefined,
       scale: rec.scale !== undefined ? Number(rec.scale) : undefined,
+      subtitleOverride: normalizeSubtitleOverride(rec.subtitleOverride),
     };
   }
 

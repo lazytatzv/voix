@@ -315,6 +315,17 @@ export interface VoiceItem extends BaseTimelineItem {
   anim?: 'bounce' | 'pop' | 'slide' | 'fade' | 'shake' | 'nod' | 'none' | string;
   flipH?: boolean;
   scale?: number;
+  /**
+   * Per-line subtitle tweaks layered over the character's subtitleStyle.
+   * Lets a single line shout (bigger), whisper (smaller, moved up) or
+   * use a different bubble accent without touching the character preset.
+   */
+  subtitleOverride?: Partial<
+    Pick<
+      SubtitleStyle,
+      'fontSize' | 'textColor' | 'yOffsetPercent' | 'xOffsetPercent' | 'lineHeight' | 'letterSpacing'
+    >
+  > & { bubbleBorderColor?: string };
 }
 
 export interface VideoItem extends BaseTimelineItem {

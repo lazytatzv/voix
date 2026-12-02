@@ -1637,7 +1637,13 @@ export function drawOverlayFrame(ctx: CanvasRenderingContext2D, options: Overlay
     const style: SubtitleStyle = {
       ...FALLBACK_STYLE,
       ...(speaker?.subtitleStyle || {}),
+      ...(activeVoice.subtitleOverride || {}),
     };
+    // Per-line bubble accent color: the override carries a flat key because
+    // the bubble object itself is nested on the character preset.
+    if (activeVoice.subtitleOverride?.bubbleBorderColor && style.bubble) {
+      style.bubble = { ...style.bubble, borderColor: activeVoice.subtitleOverride.bubbleBorderColor };
+    }
     const subtitleText = activeVoice.subtitleText || activeVoice.text;
     if (subtitleText) {
       const motion = computeItemMotion(activeVoice, time);
