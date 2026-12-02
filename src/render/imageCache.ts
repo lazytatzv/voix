@@ -130,6 +130,7 @@ export function collectCharacterImageSources(characters: {
     speaking?: string;
     blinking?: string;
     expressions?: Record<string, string>;
+    mouths?: Partial<Record<'a' | 'i' | 'u' | 'e' | 'o', string>>;
   };
 }[]): string[] {
   const sources = new Set<string>();
@@ -138,6 +139,7 @@ export function collectCharacterImageSources(characters: {
     if (char.avatar.speaking) sources.add(char.avatar.speaking);
     if (char.avatar.blinking) sources.add(char.avatar.blinking);
     Object.values(char.avatar.expressions || {}).forEach((src) => src && sources.add(src));
+    Object.values(char.avatar.mouths || {}).forEach((src) => src && sources.add(src));
   });
   return Array.from(sources);
 }

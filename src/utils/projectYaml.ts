@@ -305,6 +305,7 @@ function normalizeCharacter(raw: unknown, index: number): Character | null {
               .map(([k, v]) => [k, String(v)])
           )
         : undefined,
+      lipFlap: typeof avatar.lipFlap === 'boolean' ? avatar.lipFlap : undefined,
     },
     subtitleStyle: normalizeStyle(rec.subtitleStyle),
     position: (rec.position as Character['position']) || (index % 2 === 0 ? 'left' : 'right'),
@@ -314,6 +315,10 @@ function normalizeCharacter(raw: unknown, index: number): Character | null {
     flipH: Boolean(rec.flipH),
     flipX: Boolean(rec.flipX),
     voiceVolume: rec.voiceVolume !== undefined ? Number(rec.voiceVolume) : undefined,
+    speedScale: rec.speedScale !== undefined ? Number(rec.speedScale) : undefined,
+    pitchScale: rec.pitchScale !== undefined ? Number(rec.pitchScale) : undefined,
+    intonationScale: rec.intonationScale !== undefined ? Number(rec.intonationScale) : undefined,
+    voiceTone: rec.voiceTone ? String(rec.voiceTone) : undefined,
     zIndex: rec.zIndex !== undefined ? Number(rec.zIndex) : undefined,
   };
 }

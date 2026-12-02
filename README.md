@@ -90,6 +90,25 @@ pnpm tauri dev
 pnpm tauri build
 ```
 
+### ヘッドレス書き出し（GUIなし）
+
+保存済みの `.voix.yaml` から、デスクトップアプリを起動せずにMP4・音声・字幕を生成できます。オーバーレイにはGUIと同じ `drawOverlayFrame` を使い、VOICEVOXの音素タイミングによる口パク、立ち絵、テロップ、画像キーフレーム、BGMダッキング、ラウドネス正規化も書き出しへ反映されます。
+
+```bash
+# 本編 + SRT + YouTube用チャプター + 4秒時点のサムネPNG
+pnpm render:headless video.voix.yaml out.mp4 \
+  --overlay-fps=30 --crf=20 --srt --chapters --thumbnail=4
+
+# 映像なしのミックス済みMP3（.wav / .m4a も拡張子で選択可能）
+pnpm render:headless video.voix.yaml out.mp3 --audio-only
+```
+
+- VOICEVOX ENGINE が `http://localhost:50021` で応答している必要があります。`VOICEVOX_URL` で変更できます。
+- 相対パスの素材はプロジェクトファイルの位置から解決し、`/characters/...` はVoix同梱素材から読み込みます。
+- 合成音声と音素はプロジェクト横の `.voix-cache/` に保存され、構図だけを変えた再レンダリングでは再合成しません。セリフ・話者・話速などを変えると別キーで再合成されます。
+- 同梱の Zen Kaku Gothic New（OFL）を自動登録します。`VOIX_FONTS_DIR` でフォントディレクトリを指定することもできます。
+- `pnpm typecheck:headless` でCLIと、そこから参照される本体レンダラーの型検査を単独実行できます。
+
 ---
 
 ## プロジェクトYAML

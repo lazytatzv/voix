@@ -271,6 +271,30 @@ describe('normalization and legacy import', () => {
     expect(restored.items[0]).toMatchObject({ type: 'voice', text: 'hello', startTime: 1 });
   });
 
+  it('preserves character voice defaults and lip-sync settings from YAML', () => {
+    const restored = projectFromYaml(`
+name: Character settings
+characters:
+  - id: metan
+    name: 四国めたん
+    speedScale: 1.08
+    pitchScale: -0.02
+    intonationScale: 1.2
+    voiceTone: calm
+    avatar:
+      idle: /characters/metan.png
+      lipFlap: true
+items: []
+`);
+    expect(restored.characters[0]).toMatchObject({
+      speedScale: 1.08,
+      pitchScale: -0.02,
+      intonationScale: 1.2,
+      voiceTone: 'calm',
+      avatar: { lipFlap: true },
+    });
+  });
+
   it('ignores unknown item types and supplies stable track defaults', () => {
     const restored = normalizeProject({
       name: 'Odd',
