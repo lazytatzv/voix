@@ -334,6 +334,70 @@ items: []
     expect(() => projectFromYaml('')).toThrow(/Empty project file/);
   });
 
+  it('carries bubble tail settings through character subtitle styles', () => {
+    const source = projectToYaml(
+      normalizeProject({
+        name: 'Bubble tail',
+        characters: [
+          {
+            id: 'reimu',
+            name: 'Reimu',
+            ttsVoice: 'f1',
+            avatar: { idle: '/tmp/reimu.png' },
+            subtitleStyle: {
+              ...DEFAULT_SUBTITLE_STYLE,
+              bubble: {
+                enabled: true,
+                tail: { side: 'left', yPercent: 80, size: 32, offsetX: 4 },
+              },
+            },
+          },
+        ],
+        items: [],
+      })
+    );
+    const restored = projectFromYaml(source);
+    expect(restored.characters?.[0]?.subtitleStyle?.bubble?.tail).toEqual({
+      side: 'left',
+      yPercent: 0.8,
+      size: 32,
+      offsetX: 4,
+    });
+  });
+
+  it('keeps per-line subtitle bubble overrides through a YAML roundtrip', () => {
+    const source = projectToYaml(
+      normalizeProject({
+        name: 'Line bubbles',
+        items: [
+          {
+            id: 'voice_bubble',
+            type: 'voice',
+            startTime: 0,
+            duration: 2,
+            characterId: 'reimu',
+            text: 'test',
+            subtitleOverride: {
+              fontSize: 46,
+              textColor: '#0f8b8d',
+              bubbleEnabled: false,
+              bubbleTail: 'none',
+              bubbleBorderColor: '#f5a623',
+            },
+          },
+        ],
+      })
+    );
+    const restored = projectFromYaml(source);
+    expect((restored.items[0] as VoiceItem).subtitleOverride).toMatchObject({
+      fontSize: 46,
+      textColor: '#0f8b8d',
+      bubbleEnabled: false,
+      bubbleTail: 'none',
+      bubbleBorderColor: '#f5a623',
+    });
+  });
+
   it('preserves every shape kind through a YAML roundtrip', () => {
     const kinds = [
       'rectangle',

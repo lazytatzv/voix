@@ -480,6 +480,48 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
       ctx.stroke();
       ctx.restore();
     }
+    // Speech-bubble tail (triangle pointing at the speaker, drawn with the
+    // same fill + border so it merges with the bubble body).
+    const tail = bubble.tail;
+    if (tail && tail.side && tail.side !== 'none') {
+      const tailSize = (tail.size ?? 26) * rs;
+      const tailY = bubbleY + bubbleH * (tail.yPercent ?? 0.78);
+      const tailOff = (tail.offsetX ?? 0) * rs;
+      let tipX: number, baseX: number;
+      if (tail.side === 'left') {
+        baseX = bubbleX - borderWidth / 2;
+        tipX = bubbleX - tailSize + tailOff;
+      } else {
+        baseX = bubbleX + bubbleW + borderWidth / 2;
+        tipX = bubbleX + bubbleW + tailSize + tailOff;
+      }
+      const halfW = tailSize * 0.42;
+      ctx.save();
+      if (bubble.shadow !== false) {
+        ctx.shadowColor = 'rgba(30, 60, 100, 0.20)';
+        ctx.shadowBlur = 20 * rs;
+        ctx.shadowOffsetY = 7 * rs;
+      }
+      ctx.fillStyle = bubble.fillColor || '#fffdf8';
+      ctx.beginPath();
+      ctx.moveTo(baseX, tailY - halfW);
+      ctx.lineTo(tipX, tailY + tailSize * 0.28);
+      ctx.lineTo(baseX, tailY + halfW);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      if (borderWidth > 0) {
+        ctx.save();
+        ctx.lineWidth = borderWidth;
+        ctx.strokeStyle = bubble.borderColor || '#7cc7ff';
+        ctx.beginPath();
+        ctx.moveTo(baseX, tailY - halfW);
+        ctx.lineTo(tipX, tailY + tailSize * 0.28);
+        ctx.lineTo(baseX, tailY + halfW);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   }
 
   const charAnim = options.charAnimation;
@@ -1639,10 +1681,23 @@ export function drawOverlayFrame(ctx: CanvasRenderingContext2D, options: Overlay
       ...(speaker?.subtitleStyle || {}),
       ...(activeVoice.subtitleOverride || {}),
     };
-    // Per-line bubble accent color: the override carries a flat key because
-    // the bubble object itself is nested on the character preset.
-    if (activeVoice.subtitleOverride?.bubbleBorderColor && style.bubble) {
-      style.bubble = { ...style.bubble, borderColor: activeVoice.subtitleOverride.bubbleBorderColor };
+    // Per-line bubble tweaks: the override carries flat keys because the
+    // bubble object itself is nested on the character preset.
+    const bubbleOverride = activeVoice.subtitleOverride;
+    if (style.bubble && bubbleOverride) {
+      style.bubble = { ...style.bubble };
+      if (bubbleOverride.bubbleBorderColor) {
+        style.bubble.borderColor = bubbleOverride.bubbleBorderColor;
+      }
+      if (bubbleOverride.bubbleEnabled !== undefined) {
+        style.bubble.enabled = bubbleOverride.bubbleEnabled;
+      }
+      if (bubbleOverride.bubbleTail) {
+        style.bubble.tail = {
+          ...(style.bubble.tail ?? {}),
+          side: bubbleOverride.bubbleTail,
+        };
+      }
     }
     const subtitleText = activeVoice.subtitleText || activeVoice.text;
     if (subtitleText) {

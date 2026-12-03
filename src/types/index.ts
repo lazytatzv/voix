@@ -152,6 +152,17 @@ export interface SubtitleBubbleStyle {
   paddingX?: number;
   paddingY?: number;
   shadow?: boolean;
+  /** Speech-bubble tail pointing at the speaker. */
+  tail?: {
+    /** Which side the tail sits on: 'left' / 'right' / 'none'. */
+    side?: 'left' | 'right' | 'none';
+    /** Horizontal offset of the tail base from the bubble edge (px, + = outward). */
+    offsetX?: number;
+    /** Vertical position of the tail as a fraction of bubble height (0=top, 1=bottom). */
+    yPercent?: number;
+    /** Tail length (px). */
+    size?: number;
+  };
 }
 
 /** Cute per-character animation for hand-lettered headings. */
@@ -325,7 +336,13 @@ export interface VoiceItem extends BaseTimelineItem {
       SubtitleStyle,
       'fontSize' | 'textColor' | 'yOffsetPercent' | 'xOffsetPercent' | 'lineHeight' | 'letterSpacing'
     >
-  > & { bubbleBorderColor?: string };
+  > & {
+    bubbleBorderColor?: string;
+    /** Toggle the speech-bubble plate for this line only. */
+    bubbleEnabled?: boolean;
+    /** Override which side the bubble tail points to for this line. */
+    bubbleTail?: 'left' | 'right' | 'none';
+  };
 }
 
 export interface VideoItem extends BaseTimelineItem {

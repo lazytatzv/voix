@@ -861,6 +861,10 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                       yOffsetPercent: ov.yOffsetPercent ?? speaker?.subtitleStyle?.yOffsetPercent ?? 10,
                       bubbleBorderColor:
                         ov.bubbleBorderColor ?? speaker?.subtitleStyle?.bubble?.borderColor ?? '#f06a9a',
+                      bubbleEnabled:
+                        ov.bubbleEnabled ?? Boolean(speaker?.subtitleStyle?.bubble?.enabled),
+                      bubbleTail:
+                        ov.bubbleTail ?? speaker?.subtitleStyle?.bubble?.tail?.side ?? 'none',
                     };
                     const setOv = (part: NonNullable<VoiceItem['subtitleOverride']>) =>
                       patch({ subtitleOverride: { ...ov, ...part } } as Partial<TimelineItem>);
@@ -908,6 +912,31 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                             value={eff.bubbleBorderColor}
                             onChange={(value) => setOv({ bubbleBorderColor: value })}
                           />
+                          <label className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-wider text-[#8e918f] pt-3 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={eff.bubbleEnabled}
+                              onChange={(e) => setOv({ bubbleEnabled: e.target.checked })}
+                              className="accent-[#3b82f6]"
+                            />
+                            Speech bubble
+                          </label>
+                          <Field label="Bubble tail">
+                            <select
+                              value={eff.bubbleTail}
+                              onChange={(e) =>
+                                setOv({
+                                  bubbleTail: e.target.value as 'left' | 'right' | 'none',
+                                })
+                              }
+                              disabled={!eff.bubbleEnabled}
+                              className={`${inputClass} disabled:opacity-40`}
+                            >
+                              <option value="left">Left ←</option>
+                              <option value="right">Right →</option>
+                              <option value="none">None</option>
+                            </select>
+                          </Field>
                         </div>
                       </div>
                     );

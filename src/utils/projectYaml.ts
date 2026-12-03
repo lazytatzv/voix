@@ -280,6 +280,10 @@ function normalizeSubtitleOverride(raw: unknown):
   if (typeof rec.bubbleBorderColor === 'string' && rec.bubbleBorderColor) {
     out.bubbleBorderColor = rec.bubbleBorderColor;
   }
+  if (typeof rec.bubbleEnabled === 'boolean') out.bubbleEnabled = rec.bubbleEnabled;
+  if (rec.bubbleTail === 'left' || rec.bubbleTail === 'right' || rec.bubbleTail === 'none') {
+    out.bubbleTail = rec.bubbleTail;
+  }
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -290,6 +294,29 @@ function normalizeBubble(raw: unknown): SubtitleBubbleStyle | undefined {
     value !== undefined && Number.isFinite(Number(value))
       ? Math.max(min, Math.min(max, Number(value)))
       : fallback;
+  // Speech-bubble tail. `yPercent` is stored as a 0..1 fraction; accepting
+  // 0..100 too makes hand-authored YAML forgiving (78 is treated as 0.78).
+  let tail: SubtitleBubbleStyle['tail'];
+  if (rec.tail && typeof rec.tail === 'object') {
+    const tailRec = asRecord(rec.tail);
+    const side = tailRec.side === 'left' || tailRec.side === 'right' || tailRec.side === 'none'
+      ? tailRec.side
+      : undefined;
+    if (side) {
+      const rawY = Number(tailRec.yPercent);
+      const yPercent = Number.isFinite(rawY)
+        ? rawY > 1
+          ? Math.max(0, Math.min(1, rawY / 100))
+          : Math.max(0, Math.min(1, rawY))
+        : 0.8;
+      tail = {
+        side,
+        yPercent,
+        offsetX: numeric(tailRec.offsetX, 0, -200, 200),
+        size: numeric(tailRec.size, 26, 6, 120),
+      };
+    }
+  }
   return {
     enabled: Boolean(rec.enabled),
     fillColor: rec.fillColor ? String(rec.fillColor) : undefined,
@@ -299,6 +326,7 @@ function normalizeBubble(raw: unknown): SubtitleBubbleStyle | undefined {
     paddingX: numeric(rec.paddingX, 36, 0, 200),
     paddingY: numeric(rec.paddingY, 18, 0, 120),
     shadow: rec.shadow !== undefined ? Boolean(rec.shadow) : true,
+    tail,
   };
 }
 
