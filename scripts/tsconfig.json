@@ -16,6 +16,8 @@
     "./render-worker.mts",
     "./headless-common.mts",
     "./frameReader.mts",
+    "./ttsSynth.mts",
+    "./compile-script.mts",
     "./__tests__/frameReader.test.mts"
   ]
 }
