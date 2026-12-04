@@ -14,7 +14,7 @@ import { once } from 'node:events';
 import { createCanvas } from '@napi-rs/canvas';
 import { drawOverlayFrame } from '../src/render/overlayRenderer';
 import { loadImage, collectCharacterImageSources } from '../src/render/imageCache';
-import { setupCanvasGlobals, registerFonts, log } from './headless-common.mts';
+import { setupCanvasGlobals, registerFonts, log, createVideoFrameLoader } from './headless-common.mts';
 import { FRAME_END_MARKER } from './frameReader.mts';
 import type { TimelineItem, VoixProject } from '../src/types';
 
@@ -83,6 +83,7 @@ async function main(): Promise<void> {
       showTerminal: false,
       showSafeArea: false,
       backgroundVideo: null,
+      videoFrameLoader: createVideoFrameLoader(),
       backgroundFit: project.timeline.videoFit,
       backgroundMotion: 'none',
       duration: args.duration,

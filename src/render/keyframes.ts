@@ -4,6 +4,7 @@ import {
   ShapeItem,
   TextItem,
   TransformKeyframe,
+  VideoItem,
   VoiceItem,
 } from '../types';
 
@@ -32,7 +33,7 @@ export function isKeyframeEasing(value: unknown): value is KeyframeEasing {
 }
 
 export function getItemBaseTransform(
-  item: TextItem | ImageItem | ShapeItem | VoiceItem
+  item: TextItem | ImageItem | ShapeItem | VoiceItem | VideoItem
 ): ItemTransform {
   if (item.type === 'text') {
     return {
@@ -49,8 +50,8 @@ export function getItemBaseTransform(
     return { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
   }
   return {
-    x: Number.isFinite(item.x) ? item.x : 0,
-    y: Number.isFinite(item.y) ? item.y : 0,
+    x: typeof item.x === 'number' && Number.isFinite(item.x) ? item.x : 0,
+    y: typeof item.y === 'number' && Number.isFinite(item.y) ? item.y : 0,
     scale: 1,
     rotation: Number.isFinite(item.rotation) ? (item.rotation as number) : 0,
     opacity: Number.isFinite(item.opacity) ? (item.opacity as number) : 1,
@@ -169,7 +170,7 @@ export function sampleKeyframes(
 
 /** Resolve the base plus animated transform for text, image, shape and voice items. */
 export function resolveItemTransform(
-  item: TextItem | ImageItem | ShapeItem | VoiceItem,
+  item: TextItem | ImageItem | ShapeItem | VoiceItem | VideoItem,
   time: number
 ): ItemTransform {
   const localTime = Math.max(0, Math.min(item.duration, time - item.startTime));
@@ -196,7 +197,7 @@ export interface SnapshotKeyframeResult {
  * produce identical keys.
  */
 export function addSnapshotKeyframe(
-  item: TextItem | ImageItem | ShapeItem | VoiceItem,
+  item: TextItem | ImageItem | ShapeItem | VoiceItem | VideoItem,
   absoluteTime: number
 ): SnapshotKeyframeResult {
   const localTime = Math.max(0, Math.min(item.duration, absoluteTime - item.startTime));

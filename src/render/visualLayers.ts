@@ -1,7 +1,7 @@
-import { ImageItem, ShapeItem, TextItem } from '../types';
+import { ImageItem, ShapeItem, TextItem, VideoItem } from '../types';
 
 /** Items that share the composited layer space in the preview/export pass. */
-export type VisualLayerItem = ImageItem | ShapeItem | TextItem;
+export type VisualLayerItem = ImageItem | ShapeItem | TextItem | VideoItem;
 
 export type VisualLayerStep =
   | { kind: 'item'; item: VisualLayerItem }
