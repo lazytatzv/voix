@@ -356,6 +356,26 @@ interface ParallelFrameOptions {
 }
 
 /**
+ * Shared "wait until the FFmpeg stdin drains" helper. `once(stream, 'drain')`
+ * registers BOTH a drain and an error listener per call, so creating a fresh
+ * one on every 100ms poll tick accumulates listeners until Node warns about
+ * a possible EventEmitter leak (MaxListenersExceededWarning). Reuse a single
+ * pending waiter per stream instead.
+ */
+const drainWaiters = new WeakMap<object, Promise<void>>();
+function waitDrain(stream: NodeJS.WritableStream): Promise<void> {
+  let p = drainWaiters.get(stream);
+  if (!p) {
+    p = once(stream as never, 'drain')
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => drainWaiters.delete(stream));
+    drainWaiters.set(stream, p);
+  }
+  return p;
+}
+
+/**
  * Draws overlay frames across N worker processes and streams raw RGBA frames
  * into FFmpeg's stdin in original order.
  *
@@ -484,7 +504,7 @@ async function streamOverlayFramesParallel(
           log(`Overlay ${nextFrame}/${totalFrames} frames (${workers} workers)`);
         }
         if (!ff.stdin!.write(raw)) {
-          await once(ff.stdin!, 'drain');
+          await waitDrain(ff.stdin!);
         }
       }
     } catch (err) {
@@ -519,7 +539,7 @@ async function streamOverlayFramesParallel(
   try {
     while (!failure && (nextFrame < totalFrames || finishedWorkers.size < workers)) {
       await Promise.race([
-        once(ff.stdin as never, 'drain').catch(() => undefined),
+        waitDrain(ff.stdin!),
         new Promise((r) => setTimeout(r, 100)),
       ]);
       void tryPump();
