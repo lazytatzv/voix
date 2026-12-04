@@ -148,6 +148,7 @@ tts:
 | チャプター | セクション区切りが自動で chapters.txt になる |
 | 字幕 SRT | `--srt-name`（headless）または Export 時 |
 | 本番レンダーを速く | headless に `--workers=N`（例: 8）。オーバーレイ描画を N プロセスで並列化（30秒超の長編は既定で4）。出力は1ワーカーとビット同一 |
+| 台本 YAML → プロジェクト YAML | **台本コンパイラ**: `pnpm exec tsx scripts/compile-script.mts --script <work>_script.yaml --preset <name> --out <work>.voix.yaml`。preset/template 読み込み・TTS 計測・react/telop/art/card/steps/quiz を全部処理する（`scripts/render-headless.mts` でそのままレンダー可） |
 
 ## 8. VS Code で台詞を書く（コード同期）
 
