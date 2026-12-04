@@ -17,7 +17,7 @@ import {
 import { invoke } from '@tauri-apps/api/core';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { AudioItem, BackgroundMotion, Character, DuckingSettings, TimelineItem, TrackState } from '../types';
-import { CharacterLayout, drawOverlayFrame, getCharacterLayouts } from '../render/overlayRenderer';
+import { CharacterLayout, drawOverlayFrame, getCharacterLayouts, getSubtitleHitRect } from '../render/overlayRenderer';
 import { computeItemMotion } from '../render/itemMotion';
 import { resolveItemTransform } from '../render/keyframes';
 import { loadImage, collectCharacterImageSources } from '../render/imageCache';
@@ -753,6 +753,33 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     return displayItems.find((item) => item.id === hoveredVisualItemId) ?? null;
   }, [displayItems, hoveredVisualItemId]);
 
+  /** Rect of the subtitle currently on screen (renderer-consistent geometry). */
+  const hitTestSubtitle = useCallback(
+    (clientX: number, clientY: number) => {
+      const point = projectPoint(clientX, clientY);
+      const rect = getSubtitleHitRect({
+        items: displayItems,
+        characters: displayCharacters,
+        time: currentTime,
+        width,
+        height,
+        measure: canvasRef.current?.getContext('2d') ?? null,
+        tracks,
+      });
+      if (!rect) return null;
+      if (
+        point.x < rect.left ||
+        point.x > rect.left + rect.width ||
+        point.y < rect.top ||
+        point.y > rect.top + rect.height
+      ) {
+        return null;
+      }
+      return rect;
+    },
+    [projectPoint, displayItems, displayCharacters, currentTime, width, height, tracks]
+  );
+
   const handleCanvasPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0) return;
     const hit = hitTestCharacter(event.clientX, event.clientY);
@@ -785,7 +812,17 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     }
 
     const visualHit = hitTestVisualItem(event.clientX, event.clientY);
-    if (!visualHit) return;
+    if (!visualHit) {
+      // 字幕クリック → 該当セリフ（字幕設定）をインスペクターで開く。
+      const subtitleHit = hitTestSubtitle(event.clientX, event.clientY);
+      if (subtitleHit) {
+        event.preventDefault();
+        event.stopPropagation();
+        suppressCanvasClickRef.current = true;
+        onVisualItemInspect?.(subtitleHit.itemId);
+      }
+      return;
+    }
     const item = visualHit.item;
     if (item.type !== 'image' && item.type !== 'shape') return;
     event.preventDefault();
@@ -1118,7 +1155,16 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       return;
     }
     const visualHit = hitTestVisualItem(event.clientX, event.clientY, 'inspect');
-    if (!visualHit) return;
+    if (!visualHit) {
+      // ダブルクリックでも同じ: 字幕 → セリフのインスペクター。
+      const subtitleHit = hitTestSubtitle(event.clientX, event.clientY);
+      if (subtitleHit) {
+        event.preventDefault();
+        event.stopPropagation();
+        onVisualItemInspect?.(subtitleHit.itemId);
+      }
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     onVisualItemInspect?.(visualHit.item.id);
@@ -1256,7 +1302,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     <div className="flex flex-col bg-[#111214] rounded-none overflow-hidden border border-[#26282c] h-full min-h-0">
       <div
         ref={previewAreaRef}
-        className="relative flex-1 min-h-0 w-full bg-[#0a0a0c] flex items-center justify-center overflow-hidden"
+        className="voix-grid-bg voix-corner-ticks relative flex-1 min-h-0 w-full bg-[#0a0a0c] flex items-center justify-center overflow-hidden"
         onDragOver={(e) => {
           e.preventDefault();
           e.stopPropagation();

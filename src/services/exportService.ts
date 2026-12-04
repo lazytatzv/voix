@@ -107,19 +107,20 @@ interface StreamExportPayload {
   audio_clips: AudioClipPayload[];
 }
 
-function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        reject(new Error('Could not encode overlay frame as PNG.'));
-        return;
-      }
-      blob
-        .arrayBuffer()
-        .then((buffer) => resolve(new Uint8Array(buffer)))
-        .catch(reject);
-    }, 'image/png');
-  });
+/**
+ * Reads the canvas back as raw RGBA bytes (straight alpha, same layout a PNG
+ * would carry). This skips the per-frame PNG encode entirely: `getImageData`
+ * is a GPU→CPU blit while `toBlob('image/png')` costs ~50ms per 1080p frame.
+ * FFmpeg receives the frames via the rawvideo demuxer (`-f rawvideo -pix_fmt
+ * rgba -video_size WxH` on the Rust side).
+ */
+function canvasToRgbaBytes(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): Uint8Array {
+  const imageData = ctx.getImageData(0, 0, width, height);
+  return new Uint8Array(imageData.data.buffer, imageData.data.byteOffset, imageData.data.byteLength);
 }
 
 /** Rust-side temporary directory for the export currently in flight. */
@@ -453,7 +454,9 @@ export async function executeExportVideo(options: ExecuteExportOptions): Promise
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
-      const ctx = canvas.getContext('2d', { alpha: true });
+      // willReadFrequently keeps the canvas on the CPU so the per-frame
+      // getImageData readback in the loop below stays a fast memcpy.
+      const ctx = canvas.getContext('2d', { alpha: true, willReadFrequently: true });
       if (!ctx) throw new Error('Could not create an offscreen canvas context.');
 
       const totalFrames = Math.max(1, Math.ceil(duration * overlayFps));
@@ -471,8 +474,8 @@ export async function executeExportVideo(options: ExecuteExportOptions): Promise
           showTerminal: options.showTerminal !== false,
           showSafeArea: false,
         });
-        const png = await canvasToPngBytes(canvas);
-        await invoke('write_export_frame_raw', png);
+        const rgba = canvasToRgbaBytes(ctx, width, height);
+        await invoke('write_export_frame_raw', rgba);
         if (frame % 4 === 0 || frame === totalFrames - 1) {
           report({
             phase: 'rendering',

@@ -1,6 +1,7 @@
 import { BackgroundMotion, Character, ImageItem, ShapeItem, SubtitleStyle, TextItem, TimelineItem, TrackState, VoiceItem } from '../types';
 import { getCachedImage, getImageContentBounds } from './imageCache';
 import { computeItemMotion } from './itemMotion';
+import { subtitleTextAtTime } from '../utils/subtitleCues';
 import { resolveItemTransform, sampleKeyframes } from './keyframes';
 import { buildCanvasFilter } from './itemEffects';
 import { canvasBlendMode } from './blendModes';
@@ -55,7 +56,9 @@ const FALLBACK_STYLE: SubtitleStyle = {
   letterSpacing: 2,
   bgStyle: 'none',
   yOffsetPercent: 10,
-  rubyDisplay: 'above',
+  // 字幕は「PID(ピーアイディー)」→「PID」のように読み注記を非表示にするのが既定。
+  // furigana を付けたいプロジェクトだけ明示的に 'above' を指定する。
+  rubyDisplay: 'hidden',
 };
 
 function roundRectPath(
@@ -161,6 +164,9 @@ interface StyledTextOptions {
   reveal?: TextRevealTiming;
   /** Scaling factor relative to 1080p reference height. */
   resolutionScale?: number;
+  /** Canvas height in px. When set, the text block / bubble is clamped so it
+   * never rests outside the frame (overflow is a bug, not a style). */
+  canvasHeight?: number;
   /** Cute per-character motion for hand-lettered headings. */
   charAnimation?: {
     type: TextCharAnimation;
@@ -182,7 +188,7 @@ function drawVerticalStyledText(
   options: StyledTextOptions,
   style: SubtitleStyle
 ) {
-  const rubyMode = style.rubyDisplay || 'above';
+  const rubyMode = style.rubyDisplay || 'hidden';
   let displayText = options.text || '';
   if (rubyMode === 'hidden') displayText = getSubtitleDisplayText(displayText);
   const centerX = options.centerX + (options.offsetX ?? 0);
@@ -373,8 +379,11 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
   const style: SubtitleStyle = {
     ...rawStyle,
     fontSize: Math.round((rawStyle.fontSize || 60) * resScale),
-    strokeWidth: Math.round((rawStyle.strokeWidth || 10) * resScale),
-    outerStrokeWidth: Math.round((rawStyle.outerStrokeWidth || 18) * resScale),
+    // Zero is an intentional style value (e.g. white text with only a thin
+    // speaker-coloured outer rim). `||` used to restore a 10px inner stroke,
+    // which completely covered that rim.
+    strokeWidth: Math.round((rawStyle.strokeWidth ?? 10) * resScale),
+    outerStrokeWidth: Math.round((rawStyle.outerStrokeWidth ?? 18) * resScale),
     shadowBlur: Math.round((rawStyle.shadowBlur ?? 14) * resScale),
     shadowOffsetY: Math.round((rawStyle.shadowOffsetY ?? 6) * resScale),
     letterSpacing: Math.round((rawStyle.letterSpacing ?? 2) * resScale),
@@ -384,11 +393,11 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
     return;
   }
   const align = options.align || style.align || 'center';
-  const rubyMode = style.rubyDisplay || 'above';
+  const rubyMode = style.rubyDisplay || 'hidden';
   let displayText = options.text || '';
   if (rubyMode === 'hidden') displayText = getSubtitleDisplayText(displayText);
   const centerX = options.centerX + (options.offsetX ?? 0);
-  const centerY = options.centerY + (options.offsetY ?? 0);
+  let centerY = options.centerY + (options.offsetY ?? 0);
 
   const font = `${fontPrefix(style)} ${style.fontSize || 60}px ${style.fontFamily || FALLBACK_STYLE.fontFamily}`;
   ctx.save();
@@ -411,6 +420,33 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
     (style.fontSize || 48) *
     (style.lineHeight ?? options.lineHeight ?? 1.32);
   const totalHeight = (lines.length - 1) * lineHeight;
+
+  // ---- Keep the group inside the canvas at rest ----
+  // Only the motion-free (static) center is clamped; enter/exit motion offsets
+  // are added on top, so slide-in animations still start outside the frame and
+  // settle inside it.
+  let effectiveCenterY = centerY;
+  if (options.canvasHeight && options.canvasHeight > 0) {
+    const rs0 = options.resolutionScale ?? 1;
+    const bubblePadY = (style.bubble?.paddingY ?? 18) * rs0;
+    const halfH =
+      totalHeight / 2 +
+      (style.fontSize || 48) / 2 +
+      (style.bubble?.enabled ? bubblePadY : 0);
+    const edgeMargin = 12 * rs0;
+    const topLimit = edgeMargin + halfH;
+    const bottomLimit = Math.max(
+      topLimit,
+      options.canvasHeight - edgeMargin - halfH
+    );
+    const clampedStaticY = Math.min(
+      Math.max(options.centerY, topLimit),
+      bottomLimit
+    );
+    effectiveCenterY = clampedStaticY + (options.offsetY ?? 0);
+  }
+  centerY = effectiveCenterY;
+
   const blockTop = centerY - totalHeight / 2;
 
   // Always tokenize (even with ruby hidden) so inline highlight colors apply.
@@ -527,6 +563,43 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
   const charAnim = options.charAnimation;
   const animateChars = Boolean(charAnim && charAnim.type !== 'none');
 
+  // Background band: a single plate behind the whole text block. The old
+  // per-line pills overlapped each other on 2-line subtitles (lineHeight is
+  // smaller than pill height), which read as a doubled, messy band.
+  const bgPaddingX = 26;
+  const bgPaddingY = 13;
+  if (style.bgStyle === 'pill' || style.bgStyle === 'banner') {
+    ctx.font = font;
+    const letterSpacing = style.letterSpacing ?? 0;
+    const fontPx = style.fontSize || 48;
+    let bandW = options.maxWidth + bgPaddingX * 2;
+    if (style.bgStyle === 'pill') {
+      bandW = 0;
+      lineTokens.forEach((tokens) => {
+        const w =
+          tokens.reduce((sum, t) => sum + ctx.measureText(t.text).width, 0) +
+          letterSpacing * Math.max(0, tokens.length - 1);
+        bandW = Math.max(bandW, w);
+      });
+      bandW += bgPaddingX * 2;
+    }
+    const hasRubyAny = lineTokens.some((tokens) => tokens.some((t) => Boolean(t.reading)));
+    const rubyExtra = hasRubyAny ? fontPx * 0.32 : 0;
+    const bandH = lineHeight * (lines.length - 1) + fontPx + bgPaddingY * 2 + rubyExtra;
+    const bandX =
+      style.bgStyle === 'banner' || align === 'center'
+        ? centerX - bandW / 2
+        : align === 'left'
+        ? centerX - options.maxWidth / 2 - bgPaddingX
+        : centerX + options.maxWidth / 2 + bgPaddingX - bandW;
+    const bandY = blockTop - fontPx / 2 - bgPaddingY - rubyExtra / 2;
+    ctx.save();
+    ctx.fillStyle = style.bgColor || 'rgba(12, 13, 17, 0.82)';
+    roundRectPath(ctx, bandX, bandY, bandW, bandH, style.bgStyle === 'banner' ? 2 : 14);
+    ctx.fill();
+    ctx.restore();
+  }
+
   lines.forEach((_lineText, lineIndex) => {
     const lineY = blockTop + lineIndex * lineHeight;
     const tokens: PronunciationToken[] = lineTokens[lineIndex];
@@ -535,8 +608,6 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
       (sum, token) => sum + Array.from(token.text).length,
       0
     );
-    const hasRuby = tokens.some((t) => Boolean(t.reading));
-
     ctx.font = font;
     const tokenWidths = tokens.map((t) => ctx.measureText(t.text).width);
     const letterSpacing = style.letterSpacing ?? 0;
@@ -549,32 +620,6 @@ function drawStyledText(ctx: CanvasRenderingContext2D, options: StyledTextOption
         : align === 'left'
         ? centerX - options.maxWidth / 2
         : centerX + options.maxWidth / 2 - lineWidth;
-
-    const bgPaddingX = 26;
-    const bgPaddingY = 13;
-    if (style.bgStyle === 'pill' || style.bgStyle === 'banner') {
-      const bgW =
-        style.bgStyle === 'banner'
-          ? options.maxWidth + bgPaddingX * 2
-          : lineWidth + bgPaddingX * 2;
-      const bgX =
-        style.bgStyle === 'banner'
-          ? centerX - bgW / 2
-          : leftX - bgPaddingX;
-      const rubyExtra = hasRuby ? (style.fontSize || 48) * 0.32 : 0;
-      ctx.save();
-      ctx.fillStyle = style.bgColor || 'rgba(12, 13, 17, 0.82)';
-      roundRectPath(
-        ctx,
-        bgX,
-        lineY - (style.fontSize || 48) / 2 - bgPaddingY - rubyExtra / 2,
-        bgW,
-        (style.fontSize || 48) + bgPaddingY * 2 + rubyExtra,
-        style.bgStyle === 'banner' ? 2 : 14
-      );
-      ctx.fill();
-      ctx.restore();
-    }
 
     const applyShadow = () => {
       if (!style.hasShadow) return;
@@ -1000,7 +1045,11 @@ function resolveCharacterSprites(
 
     let activeImg: HTMLImageElement | null = null;
     if (isSpeaking) {
-      if (expression !== 'default' && exprImg) {
+      // A static expression used to suppress every mouth sprite, making most
+      // explanatory lines look completely frozen. Smile is the normal talking
+      // pose in the bundled Yukkuri sets, so keep lip sync enabled for it;
+      // genuinely different reaction poses still take priority.
+      if (expression !== 'default' && expression !== 'smile' && exprImg) {
         activeImg = exprImg;
       } else if (hasMouthSprites) {
         // mouthStyle controls how busy the mouth is while talking:
@@ -1510,6 +1559,7 @@ function drawTextItem(
     offsetY: motion.offsetY,
     scale: motion.scale * transform.scale,
     resolutionScale: Math.max(0.5, frameHeight / 1080),
+    canvasHeight: frameHeight,
     reveal:
       (item.displayInterval ?? 0) > 0 || (item.hideInterval ?? 0) > 0
         ? {
@@ -1699,7 +1749,7 @@ export function drawOverlayFrame(ctx: CanvasRenderingContext2D, options: Overlay
         };
       }
     }
-    const subtitleText = activeVoice.subtitleText || activeVoice.text;
+    const subtitleText = subtitleTextAtTime(activeVoice, time);
     if (subtitleText) {
       const motion = computeItemMotion(activeVoice, time);
       if (motion.alpha > 0.001) {
@@ -1719,6 +1769,7 @@ export function drawOverlayFrame(ctx: CanvasRenderingContext2D, options: Overlay
           offsetY: motion.offsetY,
           scale: motion.scale,
           resolutionScale: resScale,
+          canvasHeight: height,
         });
         ctx.restore();
       }
@@ -1753,4 +1804,89 @@ export function drawOverlayFrame(ctx: CanvasRenderingContext2D, options: Overlay
 
 export function activeVoiceAtTime(items: TimelineItem[], time: number): VoiceItem | undefined {
   return activeVoiceAt(items, time);
+}
+
+export interface SubtitleHitRect {
+  itemId: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * On-screen rectangle of the subtitle currently displayed at `time`, computed
+ * with the same geometry (bubble padding, canvas clamping) as drawStyledText.
+ * Used by the preview to make the subtitle clickable → open its inspector.
+ */
+export function getSubtitleHitRect(options: {
+  items: TimelineItem[];
+  characters: Character[];
+  time: number;
+  width: number;
+  height: number;
+  measure?: CanvasRenderingContext2D | null;
+  tracks?: TrackState[];
+}): SubtitleHitRect | null {
+  if (options.tracks && !isTrackVisible(options.tracks, 'voice')) return null;
+  const visibleItems = options.items.filter((item) => !item.hidden);
+  const activeVoice = activeVoiceAt(visibleItems, options.time);
+  if (!activeVoice) return null;
+  const subtitleText = subtitleTextAtTime(activeVoice, options.time);
+  if (!subtitleText) return null;
+  const speaker = options.characters.find((c) => c.id === activeVoice.characterId);
+  const style: SubtitleStyle = {
+    ...FALLBACK_STYLE,
+    ...(speaker?.subtitleStyle || {}),
+    ...(activeVoice.subtitleOverride || {}),
+  };
+  const rubyMode = style.rubyDisplay || 'hidden';
+  const displayText =
+    rubyMode === 'hidden' ? getSubtitleDisplayText(subtitleText) : subtitleText;
+  const fontSize = style.fontSize || 60;
+  const maxWidth = options.width * ((style.maxWidthPercent ?? 90) / 100);
+  const rs = Math.max(0.5, options.height / 1080);
+  const letterSpacing = style.letterSpacing ?? 0;
+  const lines = options.measure
+    ? (() => {
+        const font = `${fontPrefix(style)} ${fontSize}px ${style.fontFamily || FALLBACK_STYLE.fontFamily}`;
+        options.measure!.font = font;
+        return wrapText(options.measure!, displayText, Math.max(40, maxWidth), letterSpacing);
+      })()
+    : displayText.split('\n');
+  const lineHeight = fontSize * (style.lineHeight ?? 1.32);
+  const totalHeight = (lines.length - 1) * lineHeight;
+  const bubblePadX = (style.bubble?.paddingX ?? 36) * rs;
+  const bubblePadY = (style.bubble?.paddingY ?? 18) * rs;
+  let textWidth = 0;
+  if (options.measure) {
+    for (const line of lines) {
+      textWidth = Math.max(
+        textWidth,
+        options.measure.measureText(getSubtitleDisplayText(line)).width
+      );
+    }
+  }
+  const halfH =
+    totalHeight / 2 + fontSize / 2 + (style.bubble?.enabled ? bubblePadY : 0);
+  // Same rest-position clamp as drawStyledText.
+  const edgeMargin = 12 * rs;
+  const staticY = ((100 - (style.yOffsetPercent ?? 10)) / 100) * options.height;
+  const topLimit = edgeMargin + halfH;
+  const bottomLimit = Math.max(
+    topLimit,
+    options.height - edgeMargin - halfH
+  );
+  const centerY = Math.min(Math.max(staticY, topLimit), bottomLimit);
+  const rectWidth = style.bubble?.enabled
+    ? Math.min(maxWidth, (textWidth || maxWidth) + bubblePadX * 2)
+    : maxWidth;
+  const centerX = ((style.xOffsetPercent ?? 50) / 100) * options.width;
+  return {
+    itemId: activeVoice.id,
+    left: centerX - rectWidth / 2,
+    top: centerY - halfH,
+    width: rectWidth,
+    height: halfH * 2,
+  };
 }

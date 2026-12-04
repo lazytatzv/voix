@@ -1675,6 +1675,57 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Background plate (movie-band style subtitles) */}
+                  <div className="pt-3 border-t border-[#282a2c] flex items-center justify-between">
+                    <div>
+                      <span className="text-xs text-[#e3e3e3] font-medium block">Background Plate</span>
+                      <span className="text-[11px] text-[#8e918f]">movie-band style behind the text</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {(['none', 'pill', 'banner'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          onClick={() =>
+                            onUpdateCharacter(char.id, {
+                              subtitleStyle: {
+                                ...char.subtitleStyle,
+                                bgStyle: mode,
+                                bgColor:
+                                  char.subtitleStyle.bgColor ??
+                                  'rgba(16, 20, 24, 0.82)',
+                              },
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+                            (char.subtitleStyle.bgStyle || 'none') === mode
+                              ? 'bg-[#303236] text-white'
+                              : 'text-[#8e918f] hover:text-[#e3e3e3]'
+                          }`}
+                        >
+                          {mode === 'none' ? 'None' : mode === 'pill' ? 'Pill' : 'Banner'}
+                        </button>
+                      ))}
+                      <input
+                        type="color"
+                        value={
+                          /^#[0-9a-fA-F]{6}$/.test(char.subtitleStyle.bgColor || '')
+                            ? (char.subtitleStyle.bgColor as string)
+                            : '#101418'
+                        }
+                        onChange={(e) =>
+                          onUpdateCharacter(char.id, {
+                            subtitleStyle: {
+                              ...char.subtitleStyle,
+                              bgColor: e.target.value,
+                            },
+                          })
+                        }
+                        title="Plate color (use rgba via preset/YAML for transparency)"
+                        className="w-7 h-7 bg-transparent border border-[#2a2c30] rounded-sm cursor-pointer p-0.5"
+                      />
+                    </div>
+                  </div>
+
                   {/* Speech bubble plate */}
                   <div className="pt-3 border-t border-[#282a2c] flex items-center justify-between">
                     <div>

@@ -10,6 +10,7 @@ import {
   generateCodeProject,
 } from '../codeGenService';
 import { createEmptyProject, DEFAULT_SUBTITLE_STYLE } from '../../utils/projectYaml';
+import { parseScriptWithConfig } from '../../utils/scriptParser';
 import { Character, VoiceItem } from '../../types';
 
 describe('codeGenService', () => {
@@ -34,12 +35,64 @@ describe('codeGenService', () => {
     },
   ];
 
-  it('generates structured script for project', () => {
+  it('generates a valid dialogue YAML (no C-style comments, parseable, voice-only)', () => {
     const project = createEmptyProject('Demo Video');
-    const result = generateStructuredCodebaseScript(project);
+    project.characters = characters;
+    const voice: VoiceItem = {
+      id: 'v1',
+      name: 'ずんだもん',
+      layer: 0,
+      type: 'voice',
+      characterId: 'zundamon',
+      startTime: 0,
+      duration: 1.5,
+      text: 'こんにちはなのだ！',
+      expression: 'smile',
+    };
+    project.items = [voice];
 
-    expect(result).toContain('VOIX VIDEO STUDIO — CODE GENERATOR OUTPUT');
-    expect(result).toContain('title: "Demo Video"');
+    const yaml = generateStructuredCodebaseScript(project);
+    expect(yaml).toContain('DIALOGUE YAML');
+    expect(yaml).toContain('Demo Video');
+    // Invalid /* */ blocks must never appear in a .yaml file.
+    expect(yaml).not.toContain('/*');
+    expect(yaml).not.toContain('*/');
+
+    // Round-trips through the same parser the hot-reload watcher uses.
+    const parsed = parseScriptWithConfig(yaml);
+    expect(parsed.lines).toHaveLength(1);
+    expect(parsed.lines[0].text).toBe('こんにちはなのだ！');
+    expect(parsed.config?.characters).toBeDefined();
+  });
+
+  it('emits pauses relative to the default line gap so hot-reload timing matches', () => {
+    const project = createEmptyProject('Demo Video');
+    project.characters = characters;
+    const voice1: VoiceItem = {
+      id: 'v1',
+      name: 'ずんだもん',
+      layer: 0,
+      type: 'voice',
+      characterId: 'zundamon',
+      startTime: 0,
+      duration: 1.5,
+      text: 'こんにちはなのだ！',
+    };
+    // 1.0s silence after the previous line (0.5s is the standard line gap).
+    const voice2: VoiceItem = {
+      id: 'v2',
+      name: '四国めたん',
+      layer: 0,
+      type: 'voice',
+      characterId: 'metan',
+      startTime: 2.5,
+      duration: 1.2,
+      text: 'よろしくね。',
+    };
+    project.items = [voice1, voice2];
+
+    const js = generateJavaScriptScript(project);
+    expect(js).toContain('wait(0.5);');
   });
 
   it('generates modern fluent JavaScript script with named character calls and no spammy pauses', () => {
@@ -73,7 +126,7 @@ describe('codeGenService', () => {
     expect(js).toContain('import { config, zundamon, metan');
     expect(js).toContain('title: "Demo Video"');
     expect(js).toContain('zundamon.smile("こんにちはなのだ！", {"anim":"bounce"});');
-    expect(js).toContain('wait(1);');
+    expect(js).toContain('wait(0.5);');
     expect(js).toContain('metan("よろしくね。");');
   });
 
@@ -106,7 +159,7 @@ describe('codeGenService', () => {
 
     const js = generateJavaScriptScript(project, { style: 'classic' });
     expect(js).toContain('z("こんにちはなのだ！", {"expr":"smile","anim":"bounce"});');
-    expect(js).toContain('pause(1);');
+    expect(js).toContain('pause(0.5);');
     expect(js).toContain('m("よろしくね。");');
   });
 
@@ -214,6 +267,28 @@ describe('codeGenService', () => {
     expect((result.items[3] as VoiceItem).text).toBe('Final line!');
     expect((result.items[3] as VoiceItem).characterId).toBe('metan');
     expect(result.items[1].startTime).toBeGreaterThan(result.items[0].startTime);
+  });
+
+  it('collects dialogue lines with explicit pauses for the voice-only hot-reload path', () => {
+    const jsCode = `
+      zundamon("1行目なのだ！");
+      wait(1.5);
+      metan("2行目", { speed: 1.2 });
+      metan("3行目");
+    `;
+
+    const result = evaluateJavaScriptScript(jsCode, characters);
+    expect(result.error).toBeUndefined();
+    expect(result.lines).toHaveLength(3);
+    // No explicit pause before the first line.
+    expect(result.lines![0].pauseBefore).toBeUndefined();
+    expect(result.lines![0].speaker).toBe('zundamon');
+    expect(result.lines![0].text).toBe('1行目なのだ！');
+    // wait(1.5) becomes an explicit pause attached to the next line.
+    expect(result.lines![1].pauseBefore).toBe(1.5);
+    expect(result.lines![1].speed).toBe(1.2);
+    // Back-to-back lines carry no pause; the app adds its standard gap.
+    expect(result.lines![2].pauseBefore).toBeUndefined();
   });
 
   it('handles syntax errors gracefully in evaluateJavaScriptScript', () => {

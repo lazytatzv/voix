@@ -47,6 +47,10 @@ function makeProject(): VoixProject {
       characterId: 'zundamon',
       text: 'YAMLはいいぞ。',
       subtitleText: 'YAML is nice.',
+      subtitleCues: [
+        { start: 1.5, text: 'nice.' },
+        { start: 0, text: 'YAML is' },
+      ],
       expression: 'smile',
       audioKey: 'abc123',
       speedScale: 1.1,
@@ -185,6 +189,10 @@ describe('project YAML roundtrip', () => {
       se: 'pop',
       anim: 'bounce',
     });
+    expect(voice.subtitleCues).toEqual([
+      { start: 0, text: 'YAML is' },
+      { start: 1.5, text: 'nice.' },
+    ]);
     expect(voice.terminal).toEqual({ cmd: 'echo yaml', output: 'yaml' });
 
     const text = restored.items.find((item) => item.id === 'text_1');
@@ -380,6 +388,8 @@ items: []
             subtitleOverride: {
               fontSize: 46,
               textColor: '#0f8b8d',
+              xOffsetPercent: 50,
+              maxWidthPercent: 64,
               bubbleEnabled: false,
               bubbleTail: 'none',
               bubbleBorderColor: '#f5a623',
@@ -392,6 +402,8 @@ items: []
     expect((restored.items[0] as VoiceItem).subtitleOverride).toMatchObject({
       fontSize: 46,
       textColor: '#0f8b8d',
+      xOffsetPercent: 50,
+      maxWidthPercent: 64,
       bubbleEnabled: false,
       bubbleTail: 'none',
       bubbleBorderColor: '#f5a623',

@@ -165,6 +165,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       ),
     [settings.width, settings.height]
   );
+  const chapterContent = useMemo(
+    () => buildChapterList(project.markers, duration),
+    [project.markers, duration]
+  );
 
   if (!isOpen) return null;
 
@@ -274,11 +278,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setIsExporting(false);
     }
   };
-
-  const chapterContent = useMemo(
-    () => buildChapterList(project.markers, duration),
-    [project.markers, duration]
-  );
 
   const copyChapterList = async () => {
     if (!chapterContent) {

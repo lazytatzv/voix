@@ -851,41 +851,103 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                       placeholder="Leave empty to use the dialogue text"
                     />
                   </Field>
-                  {/* Per-line subtitle tweaks layered over the character preset. */}
+                  {/* Per-line subtitle tweaks layered over the character preset.
+                      Full styling surface: layout, colors, strokes, plate,
+                      ruby, shadow — everything the renderer reads per line. */}
                   {(() => {
                     const speaker = characters.find((c) => c.id === voice.characterId);
+                    const sp = speaker?.subtitleStyle;
                     const ov = voice.subtitleOverride ?? {};
                     const eff = {
-                      fontSize: ov.fontSize ?? speaker?.subtitleStyle?.fontSize ?? 44,
-                      textColor: ov.textColor ?? speaker?.subtitleStyle?.textColor ?? '#24406b',
-                      yOffsetPercent: ov.yOffsetPercent ?? speaker?.subtitleStyle?.yOffsetPercent ?? 10,
-                      bubbleBorderColor:
-                        ov.bubbleBorderColor ?? speaker?.subtitleStyle?.bubble?.borderColor ?? '#f06a9a',
-                      bubbleEnabled:
-                        ov.bubbleEnabled ?? Boolean(speaker?.subtitleStyle?.bubble?.enabled),
-                      bubbleTail:
-                        ov.bubbleTail ?? speaker?.subtitleStyle?.bubble?.tail?.side ?? 'none',
+                      fontSize: ov.fontSize ?? sp?.fontSize ?? 44,
+                      textColor: ov.textColor ?? sp?.textColor ?? '#24406b',
+                      yOffsetPercent: ov.yOffsetPercent ?? sp?.yOffsetPercent ?? 10,
+                      xOffsetPercent: ov.xOffsetPercent ?? sp?.xOffsetPercent ?? 50,
+                      maxWidthPercent: ov.maxWidthPercent ?? sp?.maxWidthPercent ?? 90,
+                      lineHeight: ov.lineHeight ?? sp?.lineHeight ?? 1.32,
+                      letterSpacing: ov.letterSpacing ?? sp?.letterSpacing ?? 0,
+                      fontWeight: ov.fontWeight ?? sp?.fontWeight ?? '900',
+                      align: ov.align ?? sp?.align ?? 'center',
+                      bgStyle: ov.bgStyle ?? sp?.bgStyle ?? 'none',
+                      bgColor: ov.bgColor ?? sp?.bgColor ?? 'rgba(16, 20, 24, 0.82)',
+                      rubyDisplay: ov.rubyDisplay ?? sp?.rubyDisplay ?? 'hidden',
+                      strokeColor: ov.strokeColor ?? sp?.strokeColor ?? '#000000',
+                      strokeWidth: ov.strokeWidth ?? sp?.strokeWidth ?? 0,
+                      outerStrokeColor: ov.outerStrokeColor ?? sp?.outerStrokeColor ?? '#ffffff',
+                      outerStrokeWidth: ov.outerStrokeWidth ?? sp?.outerStrokeWidth ?? 0,
+                      hasShadow: ov.hasShadow ?? sp?.hasShadow ?? false,
+                      shadowColor: ov.shadowColor ?? sp?.shadowColor ?? 'rgba(0, 0, 0, 0.8)',
+                      shadowBlur: ov.shadowBlur ?? sp?.shadowBlur ?? 8,
+                      shadowOffsetY: ov.shadowOffsetY ?? sp?.shadowOffsetY ?? 4,
+                      bubbleBorderColor: ov.bubbleBorderColor ?? sp?.bubble?.borderColor ?? '#f06a9a',
+                      bubbleEnabled: ov.bubbleEnabled ?? Boolean(sp?.bubble?.enabled),
+                      bubbleTail: ov.bubbleTail ?? sp?.bubble?.tail?.side ?? 'none',
                     };
                     const setOv = (part: NonNullable<VoiceItem['subtitleOverride']>) =>
                       patch({ subtitleOverride: { ...ov, ...part } } as Partial<TimelineItem>);
+                    const applyPreset = (presetId: string) => {
+                      const preset = SUBTITLE_PRESETS.find((p) => p.id === presetId);
+                      if (!preset) return;
+                      const s = preset.style;
+                      const next: NonNullable<VoiceItem['subtitleOverride']> = {};
+                      if (s.fontSize !== undefined) next.fontSize = s.fontSize;
+                      if (s.textColor !== undefined) next.textColor = s.textColor;
+                      if (s.yOffsetPercent !== undefined) next.yOffsetPercent = s.yOffsetPercent;
+                      if (s.xOffsetPercent !== undefined) next.xOffsetPercent = s.xOffsetPercent;
+                      if (s.maxWidthPercent !== undefined) next.maxWidthPercent = s.maxWidthPercent;
+                      if (s.lineHeight !== undefined) next.lineHeight = s.lineHeight;
+                      if (s.letterSpacing !== undefined) next.letterSpacing = s.letterSpacing;
+                      if (s.fontWeight !== undefined) next.fontWeight = s.fontWeight;
+                      if (s.align !== undefined) next.align = s.align;
+                      if (s.bgStyle !== undefined) next.bgStyle = s.bgStyle;
+                      if (s.bgColor !== undefined) next.bgColor = s.bgColor;
+                      if (s.rubyDisplay !== undefined) next.rubyDisplay = s.rubyDisplay;
+                      if (s.strokeColor !== undefined) next.strokeColor = s.strokeColor;
+                      if (s.strokeWidth !== undefined) next.strokeWidth = s.strokeWidth;
+                      if (s.outerStrokeColor !== undefined) next.outerStrokeColor = s.outerStrokeColor;
+                      if (s.outerStrokeWidth !== undefined) next.outerStrokeWidth = s.outerStrokeWidth;
+                      if (s.hasShadow !== undefined) next.hasShadow = s.hasShadow;
+                      if (s.shadowColor !== undefined) next.shadowColor = s.shadowColor;
+                      if (s.shadowBlur !== undefined) next.shadowBlur = s.shadowBlur;
+                      if (s.shadowOffsetY !== undefined) next.shadowOffsetY = s.shadowOffsetY;
+                      if (s.bubble) {
+                        next.bubbleEnabled = Boolean(s.bubble.enabled);
+                        if (s.bubble.borderColor) next.bubbleBorderColor = s.bubble.borderColor;
+                        if (s.bubble.tail?.side) next.bubbleTail = s.bubble.tail.side;
+                      }
+                      patch({ subtitleOverride: next } as Partial<TimelineItem>);
+                    };
                     return (
-                      <div className="col-span-2 border border-[#242629] rounded-sm p-2.5 bg-[#111214]">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-[#808388]">
-                            Subtitle tweaks — this line only
-                          </span>
+                      <div className="col-span-2 border border-[#242629] rounded-sm p-2.5 bg-[#111214] space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="voix-rule flex-1">Subtitle — this line</span>
                           {voice.subtitleOverride && (
                             <button
                               type="button"
                               onClick={() => patch({ subtitleOverride: undefined } as Partial<TimelineItem>)}
-                              className="text-[10px] px-1.5 py-0.5 rounded hover:bg-[#242629] text-[#8e918f] font-mono"
+                              className="ml-2 text-[10px] px-1.5 py-0.5 rounded hover:bg-[#242629] text-[#8e918f] font-mono"
                               title="Reset to the character's subtitle style"
                             >
                               reset
                             </button>
                           )}
                         </div>
-                        <div className="grid grid-cols-2 gap-2">
+                        <Field label="Preset (apply to this line)">
+                          <select
+                            value=""
+                            onChange={(e) => applyPreset(e.target.value)}
+                            className={inputClass}
+                          >
+                            <option value="">Choose a preset…</option>
+                            {SUBTITLE_PRESETS.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <div className="voix-rule">Layout</div>
+                        <div className="grid grid-cols-3 gap-2">
                           <NumberField
                             label="Size"
                             value={eff.fontSize}
@@ -895,13 +957,91 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                             onChange={(value) => setOv({ fontSize: value })}
                           />
                           <NumberField
-                            label="Y position (%)"
+                            label="Y pos (%)"
                             value={eff.yOffsetPercent}
                             step={0.5}
                             min={0}
                             max={40}
                             onChange={(value) => setOv({ yOffsetPercent: value })}
                           />
+                          <NumberField
+                            label="X pos (%)"
+                            value={eff.xOffsetPercent}
+                            step={0.5}
+                            min={0}
+                            max={100}
+                            onChange={(value) => setOv({ xOffsetPercent: value })}
+                          />
+                          <NumberField
+                            label="Max width (%)"
+                            value={eff.maxWidthPercent}
+                            step={1}
+                            min={20}
+                            max={100}
+                            onChange={(value) => setOv({ maxWidthPercent: value })}
+                          />
+                          <NumberField
+                            label="Line height"
+                            value={eff.lineHeight}
+                            step={0.02}
+                            min={0.8}
+                            max={2.5}
+                            onChange={(value) => setOv({ lineHeight: value })}
+                          />
+                          <NumberField
+                            label="Letter spacing"
+                            value={eff.letterSpacing}
+                            step={0.5}
+                            min={-4}
+                            max={20}
+                            onChange={(value) => setOv({ letterSpacing: value })}
+                          />
+                          <Field label="Weight">
+                            <select
+                              value={eff.fontWeight}
+                              onChange={(e) =>
+                                setOv({ fontWeight: e.target.value as '600' | '700' | '800' | '900' })
+                              }
+                              className={inputClass}
+                            >
+                              {['600', '700', '800', '900'].map((w) => (
+                                <option key={w} value={w}>
+                                  {w}
+                                </option>
+                              ))}
+                            </select>
+                          </Field>
+                          <Field label="Align">
+                            <select
+                              value={eff.align}
+                              onChange={(e) =>
+                                setOv({ align: e.target.value as 'left' | 'center' | 'right' })
+                              }
+                              className={inputClass}
+                            >
+                              <option value="left">Left</option>
+                              <option value="center">Center</option>
+                              <option value="right">Right</option>
+                            </select>
+                          </Field>
+                          <Field label="Ruby (reading)">
+                            <select
+                              value={eff.rubyDisplay}
+                              onChange={(e) =>
+                                setOv({
+                                  rubyDisplay: e.target.value as 'above' | 'hidden' | 'inline',
+                                })
+                              }
+                              className={inputClass}
+                            >
+                              <option value="above">Above (ruby)</option>
+                              <option value="inline">Inline</option>
+                              <option value="hidden">Hidden</option>
+                            </select>
+                          </Field>
+                        </div>
+                        <div className="voix-rule">Colors</div>
+                        <div className="grid grid-cols-2 gap-2">
                           <ColorField
                             label="Text color"
                             value={eff.textColor}
@@ -912,6 +1052,91 @@ export const ItemInspector: React.FC<ItemInspectorProps> = ({
                             value={eff.bubbleBorderColor}
                             onChange={(value) => setOv({ bubbleBorderColor: value })}
                           />
+                        </div>
+                        <div className="voix-rule">Strokes</div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <ColorField
+                            label="Inner stroke"
+                            value={eff.strokeColor}
+                            onChange={(value) => setOv({ strokeColor: value })}
+                          />
+                          <NumberField
+                            label="Inner width"
+                            value={eff.strokeWidth}
+                            step={1}
+                            min={0}
+                            max={40}
+                            onChange={(value) => setOv({ strokeWidth: value })}
+                          />
+                          <ColorField
+                            label="Outer stroke"
+                            value={eff.outerStrokeColor}
+                            onChange={(value) => setOv({ outerStrokeColor: value })}
+                          />
+                          <NumberField
+                            label="Outer width"
+                            value={eff.outerStrokeWidth}
+                            step={1}
+                            min={0}
+                            max={40}
+                            onChange={(value) => setOv({ outerStrokeWidth: value })}
+                          />
+                        </div>
+                        <div className="voix-rule">Plate &amp; shadow</div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <Field label="Background">
+                            <select
+                              value={eff.bgStyle}
+                              onChange={(e) =>
+                                setOv({
+                                  bgStyle: e.target.value as 'none' | 'pill' | 'banner',
+                                })
+                              }
+                              className={inputClass}
+                            >
+                              <option value="none">None (stroke only)</option>
+                              <option value="pill">Pill (movie band)</option>
+                              <option value="banner">Banner</option>
+                            </select>
+                          </Field>
+                          <ColorField
+                            label="BG color"
+                            value={eff.bgColor}
+                            onChange={(value) => setOv({ bgColor: value })}
+                          />
+                          <label className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-wider text-[#8e918f] pt-3 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={eff.hasShadow}
+                              onChange={(e) => setOv({ hasShadow: e.target.checked })}
+                              className="accent-[#3b82f6]"
+                            />
+                            Drop shadow
+                          </label>
+                          <NumberField
+                            label="Shadow blur"
+                            value={eff.shadowBlur}
+                            step={1}
+                            min={0}
+                            max={60}
+                            onChange={(value) => setOv({ shadowBlur: value })}
+                          />
+                          <NumberField
+                            label="Shadow Y offset"
+                            value={eff.shadowOffsetY}
+                            step={1}
+                            min={-30}
+                            max={30}
+                            onChange={(value) => setOv({ shadowOffsetY: value })}
+                          />
+                          <ColorField
+                            label="Shadow color"
+                            value={eff.shadowColor}
+                            onChange={(value) => setOv({ shadowColor: value })}
+                          />
+                        </div>
+                        <div className="voix-rule">Bubble</div>
+                        <div className="grid grid-cols-2 gap-2">
                           <label className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-wider text-[#8e918f] pt-3 cursor-pointer">
                             <input
                               type="checkbox"

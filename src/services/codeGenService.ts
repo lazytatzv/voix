@@ -2,7 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { Character, TimelineItem, VoiceItem, VoixProject } from '../types';
 import { isTauriRuntime } from './audioCache';
-import { serializeScriptToYaml } from '../utils/scriptParser';
+import {
+  DEFAULT_LINE_GAP,
+  ParsedScriptLine,
+  serializeScriptToYaml,
+} from '../utils/scriptParser';
 
 export interface FileChangeEventPayload {
   path: string;
@@ -11,6 +15,9 @@ export interface FileChangeEventPayload {
 
 export interface EvaluatedScriptResult {
   items: TimelineItem[];
+  /** Dialogue lines in script order. The watcher feeds these through TTS so
+   * voice timing is real, not the length estimate used for `items`. */
+  lines?: ParsedScriptLine[];
   title?: string;
   config?: Partial<VoixProject['timeline']>;
   error?: string;
@@ -64,14 +71,18 @@ config({
     const cleanId = char ? char.id.replace(/[^a-zA-Z0-9_$]/g, '_') : 'speaker';
     const caller = isClassic ? (char ? char.id.slice(0, 1).toLowerCase() : 'z') : cleanId;
 
-    // Only emit wait/pause if there is a deliberate, significant pause (>= 0.8s, or >= 0.3s in classic)
+    // Only emit wait/pause if there is a deliberate silence above Voix's
+    // standard 0.5s line gap. Subtracting the default makes the generated
+    // script round-trip to the same timing when it is hot-reloaded.
     const threshold = isClassic ? 0.3 : 0.8;
     if (index > 0) {
       const prev = voiceItems[index - 1];
       const gap = item.startTime - (prev.startTime + prev.duration);
       if (gap >= threshold) {
-        const gapVal = Number(gap.toFixed(2));
-        bodyLines.push(isClassic ? `pause(${gapVal});` : `wait(${gapVal});`);
+        const gapVal = Number(Math.max(0, gap - DEFAULT_LINE_GAP).toFixed(2));
+        if (gapVal > 0.01) {
+          bodyLines.push(isClassic ? `pause(${gapVal});` : `wait(${gapVal});`);
+        }
       }
     }
 
@@ -304,6 +315,8 @@ export function evaluateJavaScriptScript(
   characters: Character[]
 ): EvaluatedScriptResult {
   const items: TimelineItem[] = [];
+  const collectedLines: ParsedScriptLine[] = [];
+  let pendingPause = 0;
   let currentTime = 0;
   const configObj: Partial<VoixProject['timeline']> & { title?: string } = {};
 
@@ -319,6 +332,10 @@ export function evaluateJavaScriptScript(
   const createSpeaker = (character: Character) => {
     const speakerFn: any = (text: string, options: any = {}) => {
       const dur = Math.max(0.6, (text.length || 1) * 0.18 * (1 / (options.speed || 1.0)));
+      const expression = options.expr || options.expression || 'default';
+      const terminal = options.cmd
+        ? { cmd: String(options.cmd), ...(options.output ? { output: String(options.output) } : {}) }
+        : undefined;
       const voiceItem: VoiceItem = {
         id: `voice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         type: 'voice',
@@ -328,15 +345,42 @@ export function evaluateJavaScriptScript(
         startTime: Number(currentTime.toFixed(2)),
         duration: Number(dur.toFixed(2)),
         text: String(text || ''),
-        expression: options.expr || options.expression || 'default',
+        expression,
         speedScale: options.speed ?? options.speedScale ?? 1.0,
         pitchScale: options.pitch ?? options.pitchScale ?? 0.0,
         intonationScale: options.intonation ?? options.intonationScale ?? 1.0,
         anim: options.anim || 'none',
         se: options.se,
-        terminal: options.cmd ? { cmd: options.cmd, output: options.output } : undefined,
+        terminal,
       };
       items.push(voiceItem);
+
+      // Record a dialogue line for the safe hot-reload path. Timing is left
+      // to the app: it reuses cached audio or synthesizes new lines so the
+      // actual voice duration is used instead of this text-length estimate.
+      const line: ParsedScriptLine = {
+        speaker: character.id,
+        expression,
+        text: voiceItem.text,
+      };
+      if (pendingPause > 0.001) {
+        line.pauseBefore = Number(pendingPause.toFixed(2));
+        pendingPause = 0;
+      }
+      if (options.speed !== undefined || options.speedScale !== undefined) {
+        line.speed = Number(options.speed ?? options.speedScale);
+      }
+      if (options.pitch !== undefined || options.pitchScale !== undefined) {
+        line.pitch = Number(options.pitch ?? options.pitchScale);
+      }
+      if (options.se) line.se = String(options.se);
+      if (options.anim && options.anim !== 'none') line.anim = String(options.anim);
+      if (typeof options.flipH === 'boolean') line.flipH = options.flipH;
+      if (typeof options.scale === 'number') line.scale = options.scale;
+      if (options.expressionTimeline) line.expressionTimeline = options.expressionTimeline;
+      if (terminal) line.terminal = terminal;
+      collectedLines.push(line);
+
       currentTime = Number((currentTime + dur + 0.15).toFixed(2));
       return voiceItem;
     };
@@ -433,10 +477,14 @@ export function evaluateJavaScriptScript(
       }
     },
     pause: (sec: number) => {
-      currentTime = Number((currentTime + Math.max(0, Number(sec) || 0)).toFixed(2));
+      const amount = Math.max(0, Number(sec) || 0);
+      pendingPause += amount;
+      currentTime = Number((currentTime + amount).toFixed(2));
     },
     wait: (sec: number) => {
-      currentTime = Number((currentTime + Math.max(0, Number(sec) || 0)).toFixed(2));
+      const amount = Math.max(0, Number(sec) || 0);
+      pendingPause += amount;
+      currentTime = Number((currentTime + amount).toFixed(2));
     },
     scene: (_name: string, fn?: () => void) => {
       if (typeof fn === 'function') fn();
@@ -487,47 +535,33 @@ export function evaluateJavaScriptScript(
     const fnValues = Object.values(sandbox);
     const runner = new Function(...fnNames, cleanCode);
     runner(...fnValues);
-    return { items, title: configObj.title, config: configObj };
+    return { items, lines: collectedLines, title: configObj.title, config: configObj };
   } catch (err: any) {
-    return { items: [], error: String(err?.message || err) };
+    return { items: [], lines: [], error: String(err?.message || err) };
   }
 }
 
 /**
- * Formats a VoixProject into a clean, human-readable script codebase.
+ * Formats a VoixProject's dialogue into a valid, human-editable YAML script.
+ *
+ * This is deliberately a *dialogue script*, not a full project file: the VS
+ * Code sync only replaces voice lines, so art, telops, shapes and BGM in the
+ * GUI timeline are never overwritten. The `config:` block carries character
+ * layout/subtitle settings that the app can apply without touching items.
  */
 export function generateStructuredCodebaseScript(project: VoixProject): string {
   const voiceItems = project.items.filter((it): it is VoiceItem => it.type === 'voice');
-  const lines = serializeScriptToYaml(voiceItems, project.characters);
+  const yaml = serializeScriptToYaml(voiceItems, project.characters, 'smart', true);
 
   return `# ==============================================================================
-#  VOIX VIDEO STUDIO — CODE GENERATOR OUTPUT
+#  VOIX VIDEO STUDIO — DIALOGUE YAML
+#  Project: ${project.name || 'Untitled'}
+#
+#  Only dialogue/voice lines are synced from this file. Images, telops,
+#  shapes, BGM and other timeline items stay untouched in Voix.
+#  Edit the config: block for character placement and subtitle defaults.
 # ==============================================================================
-/* USER CODE BEGIN CONFIG */
-title: "${project.name}"
-resolution: [${project.timeline.width || 1920}, ${project.timeline.height || 1080}]
-fps: ${project.timeline.fps || 60}
-video: "${project.timeline.videoPath || ''}"
-/* USER CODE END CONFIG */
-
-/* USER CODE BEGIN CHARACTERS */
-characters:
-${project.characters
-  .map(
-    (c) =>
-      `  - id: ${c.id}\n    name: "${c.name}"\n    speakerId: ${c.speakerId ?? 3}\n    prefix: "${c.id.slice(0, 1)}"`
-  )
-  .join('\n')}
-/* USER CODE END CHARACTERS */
-
-/* USER CODE BEGIN SCRIPT */
-script:
-${lines
-  .split('\n')
-  .map((l) => (l.trim() ? `  ${l}` : ''))
-  .join('\n')}
-/* USER CODE END SCRIPT */
-`;
+${yaml}`;
 }
 
 export async function openInExternalEditor(path: string): Promise<string> {
@@ -541,7 +575,8 @@ export async function generateCodeProject(
   scriptCode: string,
   format: 'js' | 'yaml' = 'js',
   typeDef?: string,
-  voixLib?: string
+  voixLib?: string,
+  includeSnippets = true
 ): Promise<string> {
   if (!isTauriRuntime()) return 'Mock: Project generated in browser mode';
   return invoke<string>('generate_vscode_project', {
@@ -551,6 +586,7 @@ export async function generateCodeProject(
     format,
     typeDef,
     voixLib,
+    includeSnippets,
   });
 }
 

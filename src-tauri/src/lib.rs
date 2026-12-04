@@ -1207,9 +1207,10 @@ fn begin_export_job() -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
-/// Stream one transparent PNG overlay frame into the running FFmpeg process.
-/// The frontend sends the PNG bytes as a raw IPC body (`invoke` with a
-/// `Uint8Array`), which avoids base64 expansion and per-frame temp files.
+/// Stream one transparent RGBA overlay frame into the running FFmpeg process.
+/// The frontend sends the raw `getImageData` bytes (no PNG encode) as a raw
+/// IPC body (`invoke` with a `Uint8Array`), which avoids base64 expansion,
+/// per-frame temp files, and per-frame image encoding.
 #[tauri::command]
 async fn write_export_frame_raw(
     request: tauri::ipc::Request<'_>,
@@ -1525,15 +1526,19 @@ fn prepare_export_command(payload: &ExportJobPayload) -> Result<(Command, String
         has_bg_audio = false;
     }
 
-    // Input 1: transparent overlay frames streamed over stdin. Audio-only
-    // exports skip it entirely, so audio clips start at index 1 instead.
+    // Input 1: transparent overlay frames streamed over stdin as raw RGBA
+    // (the frontend sends getImageData bytes directly — no per-frame PNG
+    // encode). Audio-only exports skip it entirely, so audio clips start at
+    // index 1 instead.
     if !payload.audio_only {
         cmd.arg("-f")
-            .arg("image2pipe")
+            .arg("rawvideo")
+            .arg("-pix_fmt")
+            .arg("rgba")
+            .arg("-video_size")
+            .arg(format!("{}x{}", width, height))
             .arg("-framerate")
             .arg(overlay_fps.to_string())
-            .arg("-c:v")
-            .arg("png")
             .arg("-i")
             .arg("pipe:0");
     }
@@ -1937,7 +1942,7 @@ fn finish_stream_export_blocking(
     let state = app.state::<ExportProcessState>();
     let output_path = expand_tilde(&output_path);
 
-    // EOF for the image2pipe input: FFmpeg encodes whatever is buffered.
+    // EOF for the rawvideo input: FFmpeg encodes whatever is buffered.
     if let Ok(mut stdin) = state.stdin.lock() {
         stdin.take();
     }

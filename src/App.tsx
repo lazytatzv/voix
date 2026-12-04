@@ -9,9 +9,8 @@ import { VideoPreview } from './components/VideoPreview';
 import { ScriptEditor } from './components/ScriptEditor';
 import { Timeline } from './components/Timeline';
 import { CharacterModal } from './components/CharacterModal';
-import { TtsModal } from './components/TtsModal';
 import { ExportModal } from './components/ExportModal';
-import { AiVideoGeneratorModal } from './components/AiVideoGeneratorModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { TachieImportModal } from './components/TachieImportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ProjectSettingsModal } from './components/ProjectSettingsModal';
@@ -20,7 +19,6 @@ import { ItemInspector } from './components/ItemInspector';
 import { QuickDialogueBar } from './components/QuickDialogueBar';
 import { SoundEffectPaletteModal } from './components/SoundEffectPaletteModal';
 import { JumpCutModal } from './components/JumpCutModal';
-import { GitHistoryModal } from './components/GitHistoryModal';
 import { CodeGeneratorModal } from './components/CodeGeneratorModal';
 import {
   VideoChangeModal,
@@ -32,7 +30,6 @@ import {
   stopWatchingFile,
   evaluateJavaScriptScript,
 } from './services/codeGenService';
-import { parseScriptWithConfig } from './utils/scriptParser';
 import { addSnapshotKeyframe } from './render/keyframes';
 import { parseSrt, SrtCue } from './utils/srt';
 import {
@@ -89,10 +86,9 @@ import { mediaUrlFor, forgetMediaUrl } from './utils/mediaUrl';
 import { probeMedia, forgetMediaProbe, MediaInfo } from './services/mediaProbe';
 import { appLog } from './utils/appLog';
 import { loadImage, clearImageCache } from './render/imageCache';
-import { detectSpeechFromVideo, measureImportedAudio } from './services/exportService';
+import { measureImportedAudio } from './services/exportService';
 import { TachieImportResult } from './services/tachieService';
-import { ScriptLinePrompt, formatSpeechWithPersona } from './services/aiService';
-import { matchCharacter, ParsedScriptLine, ParsedYamlConfig, DEFAULT_LINE_GAP } from './utils/scriptParser';
+import { matchCharacter, parseScriptWithConfig, ParsedScriptLine, ParsedYamlConfig, DEFAULT_LINE_GAP } from './utils/scriptParser';
 import { soundEffectManager } from './utils/soundEffects';
 import { voiceAudioPlayer } from './services/voicePlayer';
 import type { VoicePlaybackOptions } from './services/voicePlayer';
@@ -302,9 +298,7 @@ export function App() {
 
   // Modals
   const [isCharModalOpen, setIsCharModalOpen] = useState(false);
-  const [isTtsModalOpen, setIsTtsModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const [isAiVideoModalOpen, setIsAiVideoModalOpen] = useState(false);
   const [isTachieModalOpen, setIsTachieModalOpen] = useState(false);
   const [tachieTargetCharId, setTachieTargetCharId] = useState<string | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
@@ -312,7 +306,6 @@ export function App() {
   const [isAssetAuditOpen, setIsAssetAuditOpen] = useState(false);
   const [isSePaletteOpen, setIsSePaletteOpen] = useState(false);
   const [isJumpCutOpen, setIsJumpCutOpen] = useState(false);
-  const [isGitModalOpen, setIsGitModalOpen] = useState(false);
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
   const [isVideoChangeModalOpen, setIsVideoChangeModalOpen] = useState(false);
   const [pendingVideoChange, setPendingVideoChange] = useState<{
@@ -322,10 +315,10 @@ export function App() {
     textCount: number;
     totalItemsCount: number;
   } | null>(null);
+  /** Live VS Code sync (dialogue script or project YAML hot-reload). */
   const [isWatchingCode, setIsWatchingCode] = useState(false);
   const [activeWatchPath, setActiveWatchPath] = useState<string | null>(null);
   const unlistenWatcherRef = useRef<(() => void) | null>(null);
-  const [isTranscribing, setIsTranscribing] = useState(false);
   /** Preview master volume (0-3). Voices use a WebAudio gain (can exceed 1);
    * BGM/SE <audio> elements are capped at 1 by the browser. */
   const [masterVolume, setMasterVolume] = useState(() => {
@@ -337,7 +330,6 @@ export function App() {
     localStorage.setItem('masterVolume', String(masterVolume));
     voiceAudioPlayer.setMasterVolume(masterVolume);
   }, [masterVolume]);
-  const [isGeneratingAiVideo, setIsGeneratingAiVideo] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [terminalOverlayEnabled, setTerminalOverlayEnabled] = useState(true);
   const autosaveEnabledRef = useRef(true);
@@ -1007,7 +999,7 @@ export function App() {
   /* ------------------------------------------------------------------ */
 
   const handleSaveProject = useCallback(
-    async (saveAs = false) => {
+    async (saveAs = false): Promise<string | null> => {
       const current = projectRef.current;
       const toSave: VoixProject = {
         ...current,
@@ -1022,7 +1014,7 @@ export function App() {
           toSave,
           saveAs ? null : projectPathRef.current
         );
-        if (!result) return;
+        if (!result) return null;
         projectRef.current = result.project;
         setProject(result.project);
         setProjectPath(result.path);
@@ -1030,9 +1022,11 @@ export function App() {
         setIsDirty(false);
         recordRecentProject(result.project.name, result.path);
         setToast(`Saved ${result.path.split('/').pop()}`);
+        return result.path;
       } catch (err) {
         console.error('[App] save failed:', err);
         setToast(`Save failed: ${String(err)}`);
+        return null;
       }
     },
     [recordRecentProject]
@@ -2464,149 +2458,8 @@ export function App() {
   };
 
   /* ------------------------------------------------------------------ */
-  /* AI / script YAML                                                    */
+  /* Script YAML sync (ScriptEditor → timeline)                          */
   /* ------------------------------------------------------------------ */
-
-  const handleAutoTranscribe = async () => {
-    setIsTranscribing(true);
-    try {
-      const segments = await detectSpeechFromVideo(rawVideoPathRef.current || '');
-      if (segments.length === 0) {
-        setToast('No speech segments detected');
-        return;
-      }
-      const dialoguePairs = [
-        ['ここからスタートなのだ！', '何が起こるか楽しみですわね。'],
-        ['画面をしっかり見ててほしいのだ！', '油断せず集中していきましょう。'],
-        ['うわっ、すごいことが起きたのだ！', 'これは絶対に見逃せない見どころですわ！'],
-        ['危ない！前方に注意なのだ！', '落ち着いて華麗に対処してくださいまし！'],
-        ['やったー！大成功なのだ！', '素晴らしい結果を残せましたわね！'],
-        ['まだまだ見せ場はこれからなのだ！', '最後まで応援よろしくお願いしますわ！'],
-      ];
-      const current = projectRef.current;
-      const newClips: VoiceItem[] = [];
-
-      for (let i = 0; i < segments.length; i++) {
-        const segment = segments[i];
-        const isZunda = i % 2 === 0;
-        const character =
-          (isZunda ? current.characters[0] : current.characters[1]) || current.characters[0];
-        if (!character) continue;
-        const pair = dialoguePairs[Math.floor(i / 2) % dialoguePairs.length];
-        const lineText = formatSpeechWithPersona(character.name, isZunda ? pair[0] : pair[1]);
-        const expression = i % 4 === 2 ? 'shock' : i % 4 === 3 ? 'smile' : 'default';
-        try {
-          const result = await ttsManager.synthesize(
-            character.ttsProviderId,
-            aquestalkSpeakerIdForCharacter(character) ?? character.speakerId,
-            lineText,
-            { speedScale: 1, pitchScale: 0 }
-          );
-          const audioBlobUrl = URL.createObjectURL(result.audioBlob);
-          newClips.push({
-            id: newId('voice'),
-            type: 'voice',
-            layer: 2,
-            name: `${character.name}: ${lineText.slice(0, 12)}`,
-            characterId: character.id,
-            text: lineText,
-            expression,
-            startTime: segment.start,
-            duration: Math.max(result.duration, 0.6),
-            speedScale: 1,
-            pitchScale: 0,
-            audioBlob: result.audioBlob,
-            audioBlobUrl,
-            audioKey: result.audioKey,
-            phonemes: result.phonemes,
-            isSynthesizing: false,
-          });
-        } catch (err) {
-          console.warn('[App] auto caption synthesis failed:', lineText, err);
-        }
-      }
-
-      if (newClips.length > 0) {
-        commitProject((previous) => ({ ...previous, items: [...previous.items, ...newClips] }));
-        setToast(`Added ${newClips.length} auto caption lines`);
-      }
-    } catch (err) {
-      console.error('[App] auto transcription failed:', err);
-      setToast(`Auto captions failed: ${String(err)}`);
-    } finally {
-      setIsTranscribing(false);
-    }
-  };
-
-  const handleGenerateFullAiVideo = async (scriptLines: ScriptLinePrompt[]) => {
-    setIsGeneratingAiVideo(true);
-    try {
-      const current = projectRef.current;
-      let currentStart = 0.5;
-      const newItems: VoiceItem[] = [];
-
-      for (let i = 0; i < scriptLines.length; i++) {
-        const line = scriptLines[i];
-        const character =
-          current.characters.find((c) => c.id === line.characterId) || current.characters[0];
-        if (!character) continue;
-        try {
-          const result = await ttsManager.synthesize(
-            character.ttsProviderId,
-            aquestalkSpeakerIdForCharacter(character) ?? character.speakerId,
-            line.text,
-            { speedScale: 1, pitchScale: 0 }
-          );
-          const audioBlobUrl = URL.createObjectURL(result.audioBlob);
-          const duration = Math.max(result.duration, 0.6);
-          newItems.push({
-            id: newId('voice'),
-            type: 'voice',
-            layer: 2,
-            name: `${character.name}: ${(line.subtitleText || line.text).slice(0, 12)}`,
-            characterId: character.id,
-            text: line.text,
-            subtitleText: line.subtitleText || line.text,
-            expression: line.expression || 'default',
-            expressionTimeline: line.expressionTimeline,
-            startTime: currentStart,
-            duration,
-            speedScale: 1,
-            pitchScale: 0,
-            audioBlob: result.audioBlob,
-            audioBlobUrl,
-            audioKey: result.audioKey,
-            phonemes: result.phonemes,
-            isSynthesizing: false,
-            se: line.se,
-            seOffset: typeof line.seOffset === 'number' ? line.seOffset : 0,
-            anim: line.anim,
-            terminal: line.terminal,
-          });
-          const pauseGap =
-            typeof line.pauseAfter === 'number' && !isNaN(line.pauseAfter)
-              ? line.pauseAfter
-              : DEFAULT_LINE_GAP;
-          currentStart += duration + pauseGap;
-        } catch (err) {
-          console.warn('[App] AI video synthesis failed:', line.text, err);
-        }
-      }
-
-      if (newItems.length > 0) {
-        commitProject((previous) => ({
-          ...previous,
-          items: [...previous.items.filter((item) => item.type !== 'voice'), ...newItems],
-        }));
-        handleSeek(0);
-        setIsPlaying(true);
-        isPlayingRef.current = true;
-        setToast(`Generated ${newItems.length} dialogue lines`);
-      }
-    } finally {
-      setIsGeneratingAiVideo(false);
-    }
-  };
 
   const handleSyncFromYaml = async (
     lines: ParsedScriptLine[],
@@ -2660,6 +2513,10 @@ export function App() {
       if (line.isPauseOnly && line.pauseBefore) {
         currentStart += line.pauseBefore;
         continue;
+      }
+      // Explicit pause attached to a dialogue line (e.g. JS wait()/pause()).
+      if (!line.isPauseOnly && line.pauseBefore) {
+        currentStart += line.pauseBefore;
       }
 
       const character = matchCharacter(line.speaker, updatedCharacters);
@@ -2762,83 +2619,127 @@ export function App() {
     }));
   };
 
+  /* ------------------------------------------------------------------ */
+  /* VS Code sync (dialogue script / project YAML hot-reload)             */
+  /* ------------------------------------------------------------------ */
+
+  const handleSyncFromYamlRef = useRef(handleSyncFromYaml);
+  handleSyncFromYamlRef.current = handleSyncFromYaml;
+  const watcherBusyRef = useRef(false);
+  const pendingWatcherPayloadRef = useRef<{ path: string; content: string } | null>(null);
+
+  const applyWatcherPayload = useCallback(
+    async (payload: { path: string; content: string }) => {
+      appLog('App', `File watcher detected change in ${payload.path}`);
+      try {
+        // 1. JavaScript / TypeScript dialogue scripts → voice-only merge.
+        //    Non-voice items (art, telops, shapes, BGM) are never touched.
+        if (/\.(js|ts|mjs)$/i.test(payload.path)) {
+          const result = evaluateJavaScriptScript(
+            payload.content,
+            projectRef.current.characters
+          );
+          if (result.error) {
+            setToast(`Script error: ${result.error}`);
+            console.warn('[Watcher] JS error:', result.error);
+            return;
+          }
+          if (result.lines && result.lines.length > 0) {
+            await handleSyncFromYamlRef.current(result.lines, undefined);
+            if (result.title || result.config) {
+              commitProject((prev) => ({
+                ...prev,
+                name: result.title || prev.name,
+                timeline: {
+                  ...prev.timeline,
+                  ...(result.config || {}),
+                  duration: computeProjectDuration(prev.items, videoDurationRef.current),
+                },
+              }));
+            }
+            setToast(
+              `Hot-reloaded ${result.lines.length} dialogue lines (art & BGM preserved)`
+            );
+            return;
+          }
+          setToast('Script produced no dialogue lines — nothing to sync');
+          return;
+        }
+
+        // 2. Full project YAML → replace the whole project (direct-edit mode).
+        try {
+          const restored = projectFromYaml(payload.content);
+          if (restored && restored.items && restored.items.length > 0) {
+            applyProject(restored, payload.path);
+            setToast('Hot-reloaded project from VS Code');
+            return;
+          }
+        } catch {
+          // Not a project file — fall through to dialogue parsing.
+        }
+
+        // 3. Dialogue YAML / plain script text → voice-only merge.
+        const { lines, config } = parseScriptWithConfig(payload.content);
+        if (lines.length > 0) {
+          await handleSyncFromYamlRef.current(lines, config);
+          setToast(`Hot-reloaded script (${lines.length} lines) from VS Code`);
+          return;
+        }
+        setToast('No dialogue lines found in watched file');
+      } catch (e) {
+        console.warn('Failed to parse hot-reloaded script:', e);
+        setToast(`Hot-reload failed: ${String(e)}`);
+      }
+    },
+    [applyProject, commitProject]
+  );
+
   const handleToggleWatcher = useCallback(
     async (enable: boolean, path: string) => {
       if (unlistenWatcherRef.current) {
         unlistenWatcherRef.current();
         unlistenWatcherRef.current = null;
       }
-      if (activeWatchPath) {
+      if (activeWatchPath && activeWatchPath !== path) {
         await stopWatchingFile(activeWatchPath);
       }
       if (!enable) {
         setIsWatchingCode(false);
         setActiveWatchPath(null);
+        pendingWatcherPayloadRef.current = null;
+        setToast('Stopped VS Code watcher');
         return;
       }
       try {
-        const unlisten = await startWatchingFile(path, async (payload) => {
-          appLog('App', `File watcher detected change in ${payload.path}`);
-          try {
-            // First check if it's a JavaScript / TypeScript file
-            if (payload.path.endsWith('.js') || payload.path.endsWith('.ts')) {
-              const result = evaluateJavaScriptScript(
-                payload.content,
-                projectRef.current.characters
-              );
-              if (result.error) {
-                setToast(`JS Error: ${result.error}`);
-                console.warn('[Watcher] JS error:', result.error);
-                return;
-              }
-              if (result.items.length > 0) {
-                commitProject(
-                  (prev) => ({
-                    ...prev,
-                    name: result.title || prev.name,
-                    items: result.items,
-                    timeline: {
-                      ...prev.timeline,
-                      ...(result.config || {}),
-                      duration: computeProjectDuration(result.items, videoDurationRef.current),
-                    },
-                  }),
-                  true
-                );
-                setToast(`Hot-reloaded ${result.items.length} items from ${payload.path.split(/[\\/]/).pop()}`);
-                return;
-              }
-            }
-
-            // Fallback: check if it's a full project YAML
-            try {
-              const restored = projectFromYaml(payload.content);
-              if (restored && restored.items && restored.items.length > 0) {
-                commitProject(() => restored, true);
-                setToast(`Hot-reloaded project from VS Code`);
-                return;
-              }
-            } catch {}
-
-            // Fallback: parse as script lines and sync
-            const { lines, config } = parseScriptWithConfig(payload.content);
-            if (lines.length > 0) {
-              await handleSyncFromYaml(lines, config);
-              setToast(`Hot-reloaded script (${lines.length} lines) from VS Code`);
-            }
-          } catch (e) {
-            console.warn('Failed to parse hot-reloaded script:', e);
+        const processPayload = async (payload: { path: string; content: string }) => {
+          if (watcherBusyRef.current) {
+            // A sync is already running (TTS can take a while) — keep only
+            // the latest save so we always converge on the newest content.
+            pendingWatcherPayloadRef.current = payload;
+            return;
           }
-        });
+          watcherBusyRef.current = true;
+          try {
+            await applyWatcherPayload(payload);
+            while (pendingWatcherPayloadRef.current) {
+              const next = pendingWatcherPayloadRef.current;
+              pendingWatcherPayloadRef.current = null;
+              await applyWatcherPayload(next);
+            }
+          } finally {
+            watcherBusyRef.current = false;
+          }
+        };
+        const unlisten = await startWatchingFile(path, processPayload);
         unlistenWatcherRef.current = unlisten;
         setIsWatchingCode(true);
         setActiveWatchPath(path);
-        setToast(`Live watching ${path.split(/[\\/]/).pop()} for VS Code edits`);
+        setToast(`Watching ${path.split(/[\\/]/).pop()} — save in VS Code to sync`);
       } catch (err) {
         setToast(`Failed to watch file: ${String(err)}`);
       }
     },
-    [activeWatchPath, commitProject, handleSyncFromYaml]
+    [activeWatchPath, applyWatcherPayload]
   );
 
   useEffect(() => {
@@ -3308,7 +3209,6 @@ export function App() {
           commitProject((previous) => ({ ...previous, name }), false)
         }
         onVideoSelect={handleVideoSelect}
-        onAutoTranscribe={handleAutoTranscribe}
         onImportSubtitles={() => void handleImportSubtitles()}
         onImportYmmp={() => void handleImportYmmp()}
         onExportSubtitles={() => void handleExportSubtitles()}
@@ -3317,15 +3217,12 @@ export function App() {
         onOpenCharacterSettings={() => setIsCharModalOpen(true)}
         onOpenSettings={() => setIsSettingsModalOpen(true)}
         onOpenProjectSettings={() => setIsProjectSettingsOpen(true)}
-        onOpenGitHistory={() => setIsGitModalOpen(true)}
+        onOpenAssets={() => setIsAssetAuditOpen(true)}
         onOpenCodeGen={() => setIsCodeGenOpen(true)}
         isWatchingCode={isWatchingCode}
-        onOpenAssets={() => setIsAssetAuditOpen(true)}
         onExportVideo={() => setIsExportModalOpen(true)}
-        onOpenAiVideoGenerator={() => setIsAiVideoModalOpen(true)}
         hasVideo={Boolean(videoSrc)}
         itemCount={project.items.length}
-        isTranscribing={isTranscribing}
         masterVolume={masterVolume}
         onMasterVolumeChange={setMasterVolume}
         onSaveProject={() => void handleSaveProject(false)}
@@ -3559,17 +3456,6 @@ export function App() {
         }}
       />
 
-      <AiVideoGeneratorModal
-        isOpen={isAiVideoModalOpen}
-        onClose={() => setIsAiVideoModalOpen(false)}
-        characters={characters}
-        existingVoiceItems={project.items.filter((item): item is VoiceItem => item.type === 'voice')}
-        onGenerateVideo={handleGenerateFullAiVideo}
-        isGenerating={isGeneratingAiVideo}
-        rawVideoPath={rawVideoPath}
-        hasVideo={Boolean(videoSrc)}
-      />
-
       <TachieImportModal
         isOpen={isTachieModalOpen}
         onClose={() => {
@@ -3580,8 +3466,6 @@ export function App() {
         targetCharacterId={tachieTargetCharId}
         onImportSuccess={handleTachieImportSuccess}
       />
-
-      <TtsModal isOpen={isTtsModalOpen} onClose={() => setIsTtsModalOpen(false)} />
 
       <SettingsModal
         isOpen={isSettingsModalOpen}
@@ -3624,13 +3508,15 @@ export function App() {
         onCopyAsYaml={(id) => handleCopyItemsYaml([id])}
       />
 
-      <ExportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        project={projectForExport}
-        videoPath={rawVideoPath}
-        videoDuration={videoDuration}
-      />
+      <ErrorBoundary label="Export">
+        <ExportModal
+          isOpen={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+          project={projectForExport}
+          videoPath={rawVideoPath}
+          videoDuration={videoDuration}
+        />
+      </ErrorBoundary>
 
       <SoundEffectPaletteModal
         isOpen={isSePaletteOpen}
@@ -3641,29 +3527,6 @@ export function App() {
         hasSelectedVoice={Boolean(project.items.find((it) => it.id === selectedItemId && it.type === 'voice'))}
       />
 
-      <JumpCutModal
-        isOpen={isJumpCutOpen}
-        onClose={() => setIsJumpCutOpen(false)}
-        videoPath={rawVideoPath}
-        videoDuration={videoDuration || totalDuration}
-        onApplySpeechMarkers={handleApplySpeechMarkers}
-        onApplyVoicePlaceholders={handleApplyVoicePlaceholders}
-      />
-
-      <GitHistoryModal
-        isOpen={isGitModalOpen}
-        onClose={() => setIsGitModalOpen(false)}
-        projectPath={projectPath}
-        project={project}
-        onRestoreProject={(restored) => {
-          commitProject(() => restored);
-        }}
-        onSaveCurrentProject={async () => {
-          await handleSaveProject(false);
-        }}
-        onShowToast={(msg) => setToast(msg)}
-      />
-
       <CodeGeneratorModal
         isOpen={isCodeGenOpen}
         onClose={() => setIsCodeGenOpen(false)}
@@ -3672,7 +3535,17 @@ export function App() {
         isWatching={isWatchingCode}
         activeWatchPath={activeWatchPath}
         onToggleWatcher={handleToggleWatcher}
-        onShowToast={(msg) => setToast(msg)}
+        onEnsureProjectSaved={() => handleSaveProject(false)}
+        onShowToast={setToast}
+      />
+
+      <JumpCutModal
+        isOpen={isJumpCutOpen}
+        onClose={() => setIsJumpCutOpen(false)}
+        videoPath={rawVideoPath}
+        videoDuration={videoDuration || totalDuration}
+        onApplySpeechMarkers={handleApplySpeechMarkers}
+        onApplyVoicePlaceholders={handleApplyVoicePlaceholders}
       />
 
       <VideoChangeModal

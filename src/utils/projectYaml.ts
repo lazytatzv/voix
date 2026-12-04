@@ -53,7 +53,8 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   letterSpacing: 2,
   bgStyle: 'none',
   yOffsetPercent: 10,
-  rubyDisplay: 'above',
+  // 読み注記は字幕に表示しないのが既定（音声は text 側で読む）。'above' は明示指定時のみ。
+  rubyDisplay: 'hidden',
 };
 
 export const DEFAULT_TRACKS: TrackState[] = [
@@ -251,14 +252,7 @@ function normalizeMarker(raw: unknown, index: number): Marker | null {
 }
 
 /** Per-line subtitle tweaks on a voice item (partial; all keys optional). */
-function normalizeSubtitleOverride(raw: unknown):
-  | (Partial<
-      Pick<
-        SubtitleStyle,
-        'fontSize' | 'textColor' | 'yOffsetPercent' | 'xOffsetPercent' | 'lineHeight' | 'letterSpacing'
-      >
-    > & { bubbleBorderColor?: string })
-  | undefined {
+function normalizeSubtitleOverride(raw: unknown): VoiceItem['subtitleOverride'] | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const rec = asRecord(raw);
   const num = (value: unknown, min: number, max: number) => {
@@ -274,9 +268,48 @@ function normalizeSubtitleOverride(raw: unknown):
   if (letterSpacing !== undefined) out.letterSpacing = letterSpacing;
   const yOffsetPercent = num(rec.yOffsetPercent, 0, 40);
   if (yOffsetPercent !== undefined) out.yOffsetPercent = yOffsetPercent;
-  const xOffsetPercent = num(rec.xOffsetPercent, -40, 40);
+  // Both offsets are canvas percentages (50 = centred). The old -40..40
+  // clamp moved explicitly centred subtitles to 40% after a YAML roundtrip.
+  const xOffsetPercent = num(rec.xOffsetPercent, 0, 100);
   if (xOffsetPercent !== undefined) out.xOffsetPercent = xOffsetPercent;
+  const maxWidthPercent = num(rec.maxWidthPercent, 20, 100);
+  if (maxWidthPercent !== undefined) out.maxWidthPercent = maxWidthPercent;
   if (typeof rec.textColor === 'string' && rec.textColor) out.textColor = rec.textColor;
+  // 字幕プリセットを行単位で切り替える用（band など）: 背景帯・ルビ・縁取りも差し替え可
+  if (rec.bgStyle === 'pill' || rec.bgStyle === 'banner' || rec.bgStyle === 'none') {
+    out.bgStyle = rec.bgStyle;
+  }
+  if (typeof rec.bgColor === 'string' && rec.bgColor) out.bgColor = rec.bgColor;
+  if (rec.rubyDisplay === 'above' || rec.rubyDisplay === 'hidden' || rec.rubyDisplay === 'inline') {
+    out.rubyDisplay = rec.rubyDisplay;
+  }
+  if (typeof rec.strokeColor === 'string' && rec.strokeColor) out.strokeColor = rec.strokeColor;
+  if (rec.strokeWidth !== undefined && Number.isFinite(Number(rec.strokeWidth))) {
+    out.strokeWidth = Math.max(0, Math.min(40, Number(rec.strokeWidth)));
+  }
+  if (typeof rec.outerStrokeColor === 'string' && rec.outerStrokeColor) {
+    out.outerStrokeColor = rec.outerStrokeColor;
+  }
+  if (rec.outerStrokeWidth !== undefined && Number.isFinite(Number(rec.outerStrokeWidth))) {
+    out.outerStrokeWidth = Math.max(0, Math.min(40, Number(rec.outerStrokeWidth)));
+  }
+  if (typeof rec.hasShadow === 'boolean') out.hasShadow = rec.hasShadow;
+  if (typeof rec.shadowColor === 'string' && rec.shadowColor) out.shadowColor = rec.shadowColor;
+  if (rec.shadowBlur !== undefined && Number.isFinite(Number(rec.shadowBlur))) {
+    out.shadowBlur = Math.max(0, Math.min(60, Number(rec.shadowBlur)));
+  }
+  if (rec.shadowOffsetY !== undefined && Number.isFinite(Number(rec.shadowOffsetY))) {
+    out.shadowOffsetY = Math.max(-30, Math.min(30, Number(rec.shadowOffsetY)));
+  }
+  if (
+    typeof rec.fontWeight === 'string' &&
+    ['600', '700', '800', '900'].includes(rec.fontWeight)
+  ) {
+    out.fontWeight = rec.fontWeight as SubtitleStyle['fontWeight'];
+  }
+  if (rec.align === 'left' || rec.align === 'center' || rec.align === 'right') {
+    out.align = rec.align;
+  }
   if (typeof rec.bubbleBorderColor === 'string' && rec.bubbleBorderColor) {
     out.bubbleBorderColor = rec.bubbleBorderColor;
   }
@@ -469,6 +502,16 @@ function normalizeItem(raw: unknown, index: number): TimelineItem | null {
       characterId: String(rec.characterId ?? ''),
       text: String(rec.text ?? ''),
       subtitleText: rec.subtitleText ? String(rec.subtitleText) : undefined,
+      subtitleCues: Array.isArray(rec.subtitleCues)
+        ? rec.subtitleCues
+            .map((cue) => asRecord(cue))
+            .filter((cue) => cue.text && Number.isFinite(Number(cue.start)))
+            .map((cue) => ({
+              start: Math.max(0, Math.min(base.duration, Number(cue.start))),
+              text: String(cue.text),
+            }))
+            .sort((a, b) => a.start - b.start)
+        : undefined,
       expression: rec.expression ? String(rec.expression) : 'default',
       audioKey: rec.audioKey ? String(rec.audioKey) : undefined,
       speedScale: rec.speedScale !== undefined ? Number(rec.speedScale) : 1,

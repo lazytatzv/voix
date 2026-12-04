@@ -286,12 +286,20 @@ export interface Character {
   mouthOpenSprite?: string;
 }
 
+/** A phrase displayed during part of a voice item (time is relative to its start). */
+export interface SubtitleCue {
+  start: number;
+  text: string;
+}
+
 export interface VoiceItem extends BaseTimelineItem {
   type: 'voice';
   characterId: string;
   text: string;
   /** Text shown in the subtitle. Falls back to text. */
   subtitleText?: string;
+  /** Optional phrase-by-phrase captions; the last cue at or before the playhead wins. */
+  subtitleCues?: SubtitleCue[];
   expression?: string;
   /**
    * Mid-speech expression changes. Times are relative to the item start;
@@ -334,7 +342,26 @@ export interface VoiceItem extends BaseTimelineItem {
   subtitleOverride?: Partial<
     Pick<
       SubtitleStyle,
-      'fontSize' | 'textColor' | 'yOffsetPercent' | 'xOffsetPercent' | 'lineHeight' | 'letterSpacing'
+      | 'fontSize'
+      | 'textColor'
+      | 'yOffsetPercent'
+      | 'xOffsetPercent'
+      | 'maxWidthPercent'
+      | 'lineHeight'
+      | 'letterSpacing'
+      | 'bgStyle'
+      | 'bgColor'
+      | 'rubyDisplay'
+      | 'strokeColor'
+      | 'strokeWidth'
+      | 'outerStrokeColor'
+      | 'outerStrokeWidth'
+      | 'hasShadow'
+      | 'shadowColor'
+      | 'shadowBlur'
+      | 'shadowOffsetY'
+      | 'fontWeight'
+      | 'align'
     >
   > & {
     bubbleBorderColor?: string;

@@ -123,6 +123,7 @@ pub fn generate_vscode_project(
     format: Option<String>,
     type_def: Option<String>,
     voix_lib: Option<String>,
+    include_snippets: Option<bool>,
 ) -> Result<String, String> {
     let dir = Path::new(&target_dir);
     if !dir.exists() {
@@ -143,12 +144,21 @@ pub fn generate_vscode_project(
     let (script_file, script_filename) = if is_js {
         (dir.join(format!("{}.js", safe_name)), format!("{}.js", safe_name))
     } else {
-        (dir.join(format!("{}.voix.yaml", safe_name)), format!("{}.voix.yaml", safe_name))
+        (
+            dir.join(format!("{}.script.yaml", safe_name)),
+            format!("{}.script.yaml", safe_name),
+        )
     };
 
     // 1. Write the main script file
     fs::write(&script_file, &script_code)
         .map_err(|e| format!("Failed to write script file: {}", e))?;
+
+    // The script itself is always written. Editor scaffolding is optional so
+    // users can drop the file into an existing project without extra files.
+    if !include_snippets.unwrap_or(true) {
+        return Ok(script_file.to_string_lossy().to_string());
+    }
 
     // 2. Create .vscode directory
     let vscode_dir = dir.join(".vscode");
@@ -253,20 +263,27 @@ pub fn generate_vscode_project(
         let _ = fs::write(vscode_dir.join("settings.json"), settings_json);
 
         let readme_content = format!(
-            r#"# {safe_name} - Voix Studio Video Project
+            r#"# {safe_name} — Voix Dialogue Script
 
-This project is powered by **Voix Studio**'s JavaScript & TypeScript Video DSL.
+This folder is the **dialogue-script side** of a Voix Studio project.
 
-## Workflow (Edit in Code, Live Preview in Voix)
+> Only voice lines are synced. Images, telops, shapes, BGM and every other
+> timeline item stay untouched in Voix.
+
+## Workflow
 1. Open this folder in **VS Code** (`code .`).
 2. Edit `{script_filename}` with real JavaScript:
    - Call `z("...")` and `m("...")` for dialogue.
-   - Use functions, loops (`for`, `map`), and variables!
-   - Full auto-completion for emotions, sound effects, animations, and commands is provided by `voix.d.ts`.
-3. Whenever you save (`Ctrl+S`), **Voix Studio live-reloads the video timeline and audio preview**.
-4. Version control with Git:
-   - Run `git add . && git commit -m "update script"`
-   - Video binaries are excluded via `.gitignore` to keep your repository lightweight (<50KB).
+   - Use functions, loops (`for`, `map`), and variables.
+   - `voix.d.ts` provides autocomplete for emotions, sound effects and commands.
+3. Save (`Ctrl+S`). Voix re-synthesizes new/changed lines and keeps cached
+   audio for unchanged lines, then refreshes the preview.
+
+## Notes
+- Deleting a line removes that voice item from the timeline.
+- Keep `wait(...)` / `pause(...)` for deliberate silence; the standard line gap
+  is already 0.5 seconds.
+- This generator does not initialize Git or create video files.
 "#
         );
         let _ = fs::write(dir.join("README.md"), readme_content);
@@ -319,6 +336,33 @@ This project is powered by **Voix Studio**'s JavaScript & TypeScript Video DSL.
 }
 "#;
         let _ = fs::write(vscode_dir.join("settings.json"), settings_json);
+
+        let readme_content = format!(
+            r#"# {safe_name} — Voix Dialogue YAML
+
+This folder is the **dialogue-script side** of a Voix Studio project.
+
+> Only voice lines are synced. Images, telops, shapes, BGM and every other
+> timeline item stay untouched in Voix.
+
+## Workflow
+1. Open this folder in **VS Code** (`code .`).
+2. Edit `{script_filename}`:
+   ```yaml
+   - z(smile): "こんにちはなのだ！"
+   - m: "よろしくね。"
+   - pause: 0.5
+   ```
+3. Save (`Ctrl+S`). Voix re-synthesizes new/changed lines, keeps cached audio
+   for unchanged lines, and refreshes the preview.
+
+## Notes
+- The `config:` block controls character placement and subtitle defaults.
+- Deleting a line removes that voice item from the timeline.
+- This generator does not initialize Git or create video files.
+"#
+        );
+        let _ = fs::write(dir.join("README.md"), readme_content);
     }
 
     Ok(script_file.to_string_lossy().to_string())

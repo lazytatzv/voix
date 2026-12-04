@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import YAML from 'yaml';
 
 const log = (message: string): void => console.log(`[voix-pack] ${message}`);
@@ -23,6 +24,8 @@ const log = (message: string): void => console.log(`[voix-pack] ${message}`);
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const ASSET_EXTS = /\.(png|jpe?g|webp|gif|mp3|wav|m4a|ogg|flac|ttf|otf)$/i;
 const FONT_EXTS = /\.(ttf|otf)$/i;
+/** PNGs above this size are candidates for WebP re-encode (tachie, art plates). */
+const MINIFY_THRESHOLD = 256 * 1024;
 
 function expandHome(p: string): string {
   if (p === '~') return os.homedir();
@@ -31,13 +34,18 @@ function expandHome(p: string): string {
 }
 
 function parseArgs(argv: string[]) {
-  const opts: { project: string; outDir: string; includeOutput?: string } = {
-    project: '',
-    outDir: '',
-  };
+  const opts: {
+    project: string;
+    outDir: string;
+    includeOutput?: string;
+    archive?: boolean;
+    minify?: boolean;
+  } = { project: '', outDir: '' };
   const rest: string[] = [];
   for (const arg of argv) {
     if (arg.startsWith('--include-output=')) opts.includeOutput = arg.split('=').slice(1).join('=');
+    else if (arg === '--archive') opts.archive = true;
+    else if (arg === '--minify-assets') opts.minify = true;
     else rest.push(arg);
   }
   opts.project = rest[0] || '';
@@ -90,6 +98,78 @@ function collectAndRewrite(node: unknown, outDir: string, copied: Map<string, st
   }
 }
 
+/**
+ * Re-encode large PNG assets to WebP and return a rel->rel rename map.
+ * WebP keeps full alpha (tachie need it) and typically saves 40-70% on
+ * illustrated art. Only replaces the original when the result is at least
+ * 15% smaller; otherwise the PNG is kept.
+ */
+function minifyAssets(outDir: string): Map<string, string> {
+  const renames = new Map<string, string>();
+  const assetsDir = path.join(outDir, 'assets');
+  if (!fs.existsSync(assetsDir)) return renames;
+  let saved = 0;
+  for (const file of fs.readdirSync(assetsDir)) {
+    if (!/\.png$/i.test(file)) continue;
+    const src = path.join(assetsDir, file);
+    const stat = fs.statSync(src);
+    if (stat.size < MINIFY_THRESHOLD) continue;
+    const dst = path.join(assetsDir, `${path.basename(file, '.png')}.webp`);
+    const res = spawnSync(
+      'ffmpeg',
+      ['-y', '-i', src, '-quality', '90', '-compression_level', '6', dst],
+      { stdio: 'pipe' }
+    );
+    if (res.status !== 0 || !fs.existsSync(dst)) {
+      log(`  minify failed, keeping PNG: ${file}`);
+      continue;
+    }
+    const webpSize = fs.statSync(dst).size;
+    if (webpSize > stat.size * 0.85) {
+      fs.rmSync(dst);
+      continue; // not worth it
+    }
+    saved += stat.size - webpSize;
+    fs.rmSync(src);
+    const from = `assets/${file}`;
+    const to = `assets/${path.basename(file, '.png')}.webp`;
+    renames.set(from, to);
+  }
+  if (renames.size > 0) {
+    log(`Minified ${renames.size} PNGs -> WebP (saved ${(saved / 1024 / 1024).toFixed(1)} MB)`);
+  } else {
+    log('No PNG large enough to benefit from WebP re-encode');
+  }
+  return renames;
+}
+
+/** Rewrite asset references inside the project tree after minification. */
+function applyRenames(node: unknown, renames: Map<string, string>): void {
+  if (!renames.size) return;
+  if (Array.isArray(node)) {
+    node.forEach((entry) => applyRenames(entry, renames));
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const record = node as Record<string, unknown>;
+  for (const [key, value] of Object.entries(record)) {
+    if (typeof value === 'string' && renames.has(value)) record[key] = renames.get(value)!;
+    else if (value && typeof value === 'object') applyRenames(value, renames);
+  }
+}
+
+/** tar.gz the bundle into a single file next to it; returns the archive path. */
+function archiveBundle(outDir: string): string {
+  const parent = path.dirname(outDir);
+  const base = path.basename(outDir);
+  const archive = path.join(parent, `${base}.tar.gz`);
+  const res = spawnSync('tar', ['-czf', archive, '-C', parent, base], { stdio: 'pipe' });
+  if (res.status !== 0) throw new Error(`tar failed: ${res.stderr?.toString()}`);
+  const size = fs.statSync(archive).size;
+  log(`Archive: ${archive} (${(size / 1024 / 1024).toFixed(1)} MB)`);
+  return archive;
+}
+
 const RENDER_SH = `#!/usr/bin/env bash
 # Re-render this project. Requires: node 20+, pnpm, and the Voix repo.
 # AquesTalk voices need the synth CLI; point VOIX_AQUESTALK_DIR at it (default ~/yukkurier).
@@ -135,12 +215,24 @@ VOIX_FONTS_DIR=$PWD/fonts pnpm --dir ~/myymm render:headless project.voix.yaml d
 Characters use \`ttsProviderId: aquestalk\` (offline yukkuri voices) via
 \`synth.mjs\` — point \`VOIX_AQUESTALK_DIR\` at the directory containing it.
 Switching to VOICEVOX: change \`ttsProviderId\` and \`speakerId\`.
+
+## Sharing / GitHub
+Illustrated tachie PNGs are large and barely compress further inside tar.gz.
+Options, lightest first:
+1. Re-pack with \`--minify-assets\` — big PNGs are re-encoded to WebP
+   (alpha preserved, quality 90). Typically 40-70% smaller with no visible loss.
+2. Git LFS: track \`*.png\` \`*.mp3\` \`*.mp4\` \`*.tar.gz\` (\`git lfs track\`).
+   Free tier: 1 GB storage / 1 GB month bandwidth.
+3. GitHub Releases: attach the \`--archive\` tar.gz to a release.
+   Release assets don't count against LFS quota and handle 2 GB per file.
 `;
 
 function main(): void {
   const opts = parseArgs(process.argv.slice(2));
   if (!opts.project || !opts.outDir) {
-    console.error('Usage: tsx scripts/pack-project.mts <project.voix.yaml> <outDir> [--include-output=final.mp4]');
+    console.error(
+      'Usage: tsx scripts/pack-project.mts <project.voix.yaml> <outDir> [--include-output=final.mp4] [--minify-assets] [--archive]'
+    );
     process.exit(1);
   }
   const projectPath = path.resolve(expandHome(opts.project));
@@ -152,6 +244,9 @@ function main(): void {
   fs.mkdirSync(outDir, { recursive: true });
   const copied = new Map<string, string>();
   collectAndRewrite(project, outDir, copied);
+
+  // Optional: shrink big PNG art to WebP before the YAML is written.
+  if (opts.minify) applyRenames(project, minifyAssets(outDir));
 
   // Bundle project fonts.
   const fontsDir = path.join(REPO_ROOT, 'scripts', 'fonts');
@@ -184,6 +279,12 @@ function main(): void {
 
   log(`Packed ${copied.size} assets -> ${outDir}`);
   log(`  project.voix.yaml  render.sh  README.md  fonts/  assets/`);
+
+  if (opts.archive) {
+    const archive = archiveBundle(outDir);
+    log('For GitHub: prefer Git LFS for *.mp4 and *.tar.gz, or share the');
+    log('archive via release attachments (no LFS quota used for releases).');
+  }
 }
 
 main();

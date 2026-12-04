@@ -10,6 +10,9 @@
  * Options:
  *   --overlay-fps N   Overlay render rate (default: project overlayFps or 15)
  *   --crf N           x264 quality (default 20)
+ *   --workers N       Parallel overlay-draw processes (default: 4 for clips
+ *                     longer than 30s, 1 otherwise; frames are drawn strided
+ *                     and re-ordered before the encoder sees them)
  *   --srt             Also write <out>.srt subtitles
  *   --chapters        Also write <out>_chapters.txt from timeline markers
  *   --thumbnail=SEC   Also save a composed PNG of the frame at SEC seconds
@@ -24,9 +27,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { createCanvas, Image as NapiImage, GlobalFonts } from '@napi-rs/canvas';
+import { createCanvas, Image as NapiImage } from '@napi-rs/canvas';
+import { setupCanvasGlobals, registerFonts, log, expandHome, REPO_ROOT } from './headless-common.mts';
+import { FrameReader, FRAME_END_MARKER } from './frameReader.mts';
 import { projectFromYaml } from '../src/utils/projectYaml';
 import { drawOverlayFrame } from '../src/render/overlayRenderer';
 import { loadImage, collectCharacterImageSources } from '../src/render/imageCache';
@@ -40,10 +45,7 @@ import type { Character, VoiceItem, TimelineItem, VoixProject } from '../src/typ
 
 // skia's Image implements the browser API used by imageCache, including
 // asynchronous data-URL decoding and naturalWidth/naturalHeight.
-(globalThis as Record<string, unknown>).Image = NapiImage;
-(globalThis as Record<string, unknown>).document = {
-  createElement: (tag: string) => (tag === 'canvas' ? createCanvas(1, 1) : {}),
-};
+setupCanvasGlobals();
 
 /* ------------------------------------------------------------------ *
  * Small helpers
@@ -52,15 +54,6 @@ import type { Character, VoiceItem, TimelineItem, VoixProject } from '../src/typ
 const VOICEVOX = process.env.VOICEVOX_URL || 'http://localhost:50021';
 /** Directory containing the AquesTalk.js CLI synth (synth.mjs + node_modules). */
 const AQUESTALK_DIR = expandHome(process.env.VOIX_AQUESTALK_DIR || '~/yukkurier');
-const REPO_ROOT = path.resolve(new URL('..', import.meta.url).pathname);
-
-function log(message: string): void {
-  process.stderr.write(`[voix-headless] ${message}\n`);
-}
-
-function expandHome(p: string): string {
-  return p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p;
-}
 
 function probeHasAudio(filePath: string): boolean {
   const result = spawnSync(
@@ -148,49 +141,6 @@ function rewriteImageSource(src: string | undefined, projectDir: string): string
     return src;
   }
   return fileToDataUrl(filePath);
-}
-
-function registerFonts(): void {
-  const dirs = [
-    process.env.VOIX_FONTS_DIR,
-    path.join(REPO_ROOT, 'scripts', 'fonts'),
-    path.join(os.homedir(), '.local', 'share', 'fonts'),
-  ].filter(Boolean) as string[];
-  let registered = 0;
-  for (const dir of dirs) {
-    if (!fs.existsSync(dir)) continue;
-    for (const file of fs.readdirSync(dir)) {
-      if (!/\.(ttf|otf|ttc)$/i.test(file)) continue;
-      try {
-        const alias = /zenkaku/i.test(file)
-          ? 'Zen Kaku Gothic New'
-          : /zenmaru/i.test(file)
-            ? 'Zen Maru Gothic'
-            : /yusei/i.test(file)
-              ? 'Yusei Magic'
-              : /notosans(jp|cjk)/i.test(file)
-                ? 'Noto Sans JP'
-                : undefined;
-        if (GlobalFonts.registerFromPath(path.join(dir, file), alias)) registered += 1;
-      } catch {
-        // Skip unreadable fonts; system fallbacks still apply.
-      }
-    }
-  }
-  // System fallback: Noto Sans CJK installed via fontconfig.
-  const systemCandidates = [
-    '/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc',
-    '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
-  ];
-  for (const candidate of systemCandidates) {
-    if (!fs.existsSync(candidate)) continue;
-    try {
-      if (GlobalFonts.registerFromPath(candidate, 'Noto Sans JP')) registered += 1;
-    } catch {
-      // Ignore duplicate registrations.
-    }
-  }
-  log(`Fonts registered: ${registered}`);
 }
 
 async function postJson(url: string, body: unknown): Promise<unknown> {
@@ -529,6 +479,8 @@ interface CliOptions {
   still?: number;
   preset: string;
   audioOnly: boolean;
+  /** Overlay-draw worker processes. 1 = single-threaded (default for short clips). */
+  workers?: number;
 }
 
 function parseArgs(argv: string[]): CliOptions {
@@ -541,6 +493,7 @@ function parseArgs(argv: string[]): CliOptions {
     else if (arg.startsWith('--overlay-fps=')) options.overlayFps = Number(arg.split('=')[1]);
     else if (arg.startsWith('--crf=')) options.crf = Number(arg.split('=')[1]);
     else if (arg.startsWith('--preset=')) options.preset = arg.split('=')[1] || 'medium';
+    else if (arg.startsWith('--workers=')) options.workers = Math.max(1, Number(arg.split('=')[1]) || 1);
     else if (arg.startsWith('--srt-name=')) {
       options.srtName = arg.split('=')[1];
       options.srt = true;
@@ -551,7 +504,7 @@ function parseArgs(argv: string[]): CliOptions {
   }
   if (positional.length < 2) {
     console.error(
-      'Usage: tsx scripts/render-headless.mts <project.voix.yaml> <out.mp4> [--overlay-fps=N] [--crf=N] [--preset=slow] [--srt] [--srt-name=NAME] [--chapters] [--thumbnail=SEC] [--still=SEC] [--audio-only]'
+      'Usage: tsx scripts/render-headless.mts <project.voix.yaml> <out.mp4> [--overlay-fps=N] [--crf=N] [--preset=slow] [--workers=N] [--srt] [--srt-name=NAME] [--chapters] [--thumbnail=SEC] [--still=SEC] [--audio-only]'
     );
     process.exit(1);
   }
@@ -565,6 +518,210 @@ function parseArgs(argv: string[]): CliOptions {
     preset: 'medium',
     ...options,
   } as CliOptions;
+}
+
+/* ------------------------------------------------------------------ *
+ * Parallel overlay drawing
+ * ------------------------------------------------------------------ */
+
+interface ParallelFrameOptions {
+  width: number;
+  height: number;
+  overlayFps: number;
+  duration: number;
+  workers: number;
+}
+
+/**
+ * Draws overlay frames across N worker processes and streams raw RGBA frames
+ * into FFmpeg's stdin in original order.
+ *
+ * Workers are assigned strided frames (`frame % workers === workerId`) and
+ * stream `[u32 frameIndex][u32 byteLength][RGBA bytes]` records on stdout.
+ * The parent re-orders them before the encoder sees them, so the split is
+ * safe as long as drawOverlayFrame stays stateless per timestamp.
+ */
+async function streamOverlayFramesParallel(
+  ff: ChildProcess,
+  project: VoixProject,
+  opts: ParallelFrameOptions
+): Promise<void> {
+  const { width, height, overlayFps, duration } = opts;
+  const totalFrames = Math.max(1, Math.ceil(duration * overlayFps));
+  const workers = Math.max(1, Math.min(opts.workers, totalFrames));
+  const frameLogEvery = Math.max(1, Math.round(overlayFps * 5));
+
+  // Hand the (image-rewritten, self-contained) project to workers via a temp
+  // JSON file — far cheaper than serializing per worker on argv/stdin.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voix-workers-'));
+  const projectJson = path.join(tmpDir, 'project.json');
+  fs.writeFileSync(projectJson, JSON.stringify(project));
+
+  interface WorkerState {
+    child: ChildProcess;
+    reader: FrameReader;
+    ended: boolean;
+    ok: boolean;
+  }
+  const states: WorkerState[] = [];
+  const frames = new Map<number, Buffer>();
+  const finishedWorkers = new Set<number>();
+  let nextFrame = 0;
+  let pumping = false;
+  let paused = false;
+  let failure: Error | null = null;
+  let lastProgress = Date.now();
+
+  const fail = (message: string): void => {
+    if (!failure) failure = new Error(message);
+    for (const st of states) {
+      try { st.child.kill('SIGKILL'); } catch { /* already gone */ }
+    }
+  };
+
+  const spawnWorker = (workerId: number): WorkerState => {
+    const child = spawn(
+      process.execPath,
+      [
+        '--import', 'tsx',
+        path.join('scripts', 'render-worker.mts'),
+        `--project=${projectJson}`,
+        `--worker-id=${workerId}`,
+        `--workers=${workers}`,
+        `--width=${width}`,
+        `--height=${height}`,
+        `--overlay-fps=${overlayFps}`,
+        `--duration=${duration}`,
+      ],
+      { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    const state: WorkerState = { child, reader: new FrameReader(), ended: false, ok: false };
+    child.stdout!.on('data', (chunk: Buffer) => {
+      state.reader.push(chunk);
+      onWorkerData(state);
+    });
+    child.stderr!.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().split('\n')) {
+        if (line.trim()) process.stderr.write(`[worker ${workerId}] ${line}\n`);
+      }
+    });
+    child.on('close', (code) => {
+      state.ended = true;
+      state.ok = code === 0;
+      finishedWorkers.add(workerId);
+      // A worker that dies without the end marker truncates its stride.
+      if (code !== 0 && !failure) fail(`render worker ${workerId} exited with ${code}`);
+      void tryPump();
+    });
+    return state;
+  };
+
+  const onWorkerData = (state: WorkerState): void => {
+    lastProgress = Date.now();
+    let safety = 0;
+    while (safety++ < 100000) {
+      // Peek the 8-byte header (non-consuming) so a frame split across
+      // chunks never needs to be "put back".
+      const header = state.reader.peek(8);
+      if (!header) break;
+      const idx = header.readUInt32BE(0);
+      if (idx === FRAME_END_MARKER) {
+        // End marker: [u32 0xFFFFFFFF][u32 0].
+        state.reader.read(8);
+        state.ok = true;
+        continue;
+      }
+      const len = header.readUInt32BE(4);
+      if (len === 0 || len > width * height * 4) {
+        fail(`worker sent corrupt frame header (idx=${idx}, len=${len})`);
+        return;
+      }
+      if (state.reader.available() < 8 + len) break;
+      state.reader.read(8);
+      frames.set(idx, state.reader.read(len)!);
+    }
+    // Worker backpressure: too many undelivered frames means the encoder is
+    // the bottleneck — pause workers until we drain below the low-water mark.
+    if (!paused && frames.size > workers * 4) {
+      paused = true;
+      for (const st of states) st.child.stdout!.pause();
+    }
+    void tryPump();
+  };
+
+  const tryPump = async (): Promise<void> => {
+    if (pumping || failure) return;
+    pumping = true;
+    try {
+      while (!failure && nextFrame < totalFrames && frames.has(nextFrame)) {
+        const raw = frames.get(nextFrame)!;
+        frames.delete(nextFrame);
+        nextFrame += 1;
+        if (nextFrame % frameLogEvery === 0) {
+          log(`Overlay ${nextFrame}/${totalFrames} frames (${workers} workers)`);
+        }
+        if (!ff.stdin!.write(raw)) {
+          await once(ff.stdin!, 'drain');
+        }
+      }
+    } catch (err) {
+      fail(`failed writing frames to FFmpeg: ${String(err)}`);
+    } finally {
+      pumping = false;
+    }
+    // Deadlock guard: if the pump is blocked waiting for an out-of-order
+    // frame while workers are paused, the stall can only clear with more
+    // data — resume them. (With strided delivery the buffered set can hold
+    // (workers-1) frames per missing frame forever, so a size-based resume
+    // threshold alone can deadlock.)
+    if (!failure && paused && nextFrame < totalFrames && !frames.has(nextFrame)) {
+      paused = false;
+      for (const st of states) st.child.stdout!.resume();
+    }
+  };
+
+  for (let i = 0; i < workers; i += 1) states.push(spawnWorker(i));
+
+  // Inactivity watchdog: a wedged worker (e.g. a draw deadlock) must not hang
+  // the render forever.
+  const watchdog = setInterval(() => {
+    if (Date.now() - lastProgress > 180000) {
+      fail(`no frame progress for 180s (nextFrame=${nextFrame}/${totalFrames})`);
+      clearInterval(watchdog);
+    }
+  }, 30000);
+
+  const startedAt = Date.now();
+  let lastStateLog = startedAt;
+  try {
+    while (!failure && (nextFrame < totalFrames || finishedWorkers.size < workers)) {
+      await Promise.race([
+        once(ff.stdin as never, 'drain').catch(() => undefined),
+        new Promise((r) => setTimeout(r, 100)),
+      ]);
+      void tryPump();
+      if (!failure && frames.size === 0 && finishedWorkers.size === workers && nextFrame < totalFrames) {
+        fail(`workers finished early: ${nextFrame}/${totalFrames} frames drawn`);
+      }
+      if (Date.now() - lastStateLog > 5000) {
+        lastStateLog = Date.now();
+        log(
+          `[parallel] t=${((lastStateLog - startedAt) / 1000).toFixed(1)}s next=${nextFrame}` +
+            ` buffered=${frames.size} done=${finishedWorkers.size}/${workers} paused=${paused}`
+        );
+      }
+    }
+    if (!failure && nextFrame < totalFrames) {
+      fail(`workers ended before all frames: ${nextFrame}/${totalFrames}`);
+    }
+  } finally {
+    clearInterval(watchdog);
+    for (const st of states) {
+      try { st.child.kill(); } catch { /* already gone */ }
+    }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+  if (failure) throw failure;
 }
 
 async function main(): Promise<void> {
@@ -687,7 +844,16 @@ async function main(): Promise<void> {
     );
   }
   if (!options.audioOnly) {
-    ffArgs.push('-f', 'image2pipe', '-framerate', String(overlayFps), '-c:v', 'png', '-i', 'pipe:0');
+    // Raw RGBA frames instead of PNG: canvas.data() is ~30x faster than
+    // toBuffer('image/png') (measured 1.6ms vs 49.9ms per 1080p frame) and
+    // FFmpeg's rawvideo demuxer takes the bytes as-is.
+    ffArgs.push(
+      '-f', 'rawvideo',
+      '-pix_fmt', 'rgba',
+      '-s', `${width}x${height}`,
+      '-framerate', String(overlayFps),
+      '-i', 'pipe:0'
+    );
   }
   const audioBase = options.audioOnly ? 1 : 2;
   audioClips.forEach((clip) => {
@@ -764,30 +930,48 @@ async function main(): Promise<void> {
   });
 
   if (!options.audioOnly) {
-    const canvas = createCanvas(width, height);
-    const ctx = canvas.getContext('2d');
+    // Parallel path: workers > 1 spawns strided overlay-draw processes
+    // (default 4 for clips longer than 30s, capped at 16 / totalFrames).
+    const defaultWorkers = duration > 30 ? 4 : 1;
     const totalFrames = Math.max(1, Math.ceil(duration * overlayFps));
-    for (let frame = 0; frame < totalFrames; frame += 1) {
-      const time = Math.min(duration - 0.0001, frame / overlayFps);
-      drawOverlayFrame(ctx as unknown as CanvasRenderingContext2D, {
+    const workerCount = Math.min(
+      options.workers ?? defaultWorkers,
+      16,
+      totalFrames
+    );
+    if (workerCount > 1) {
+      await streamOverlayFramesParallel(ff, project, {
         width,
         height,
-        time,
-        characters: project.characters,
-        items: project.items as TimelineItem[],
-        tracks: project.tracks,
-        isPlaying: true,
-        showTerminal: false,
-        showSafeArea: false,
-        backgroundVideo: null,
-        backgroundFit: project.timeline.videoFit,
-        backgroundMotion: 'none',
+        overlayFps,
         duration,
+        workers: workerCount,
       });
-      const png = canvas.toBuffer('image/png');
-      if (!ff.stdin.write(png)) await once(ff.stdin, 'drain');
-      if (frame % Math.max(1, Math.round(overlayFps * 5)) === 0) {
-        log(`Overlay ${frame + 1}/${totalFrames} frames`);
+    } else {
+      const canvas = createCanvas(width, height);
+      const ctx = canvas.getContext('2d');
+      for (let frame = 0; frame < totalFrames; frame += 1) {
+        const time = Math.min(duration - 0.0001, frame / overlayFps);
+        drawOverlayFrame(ctx as unknown as CanvasRenderingContext2D, {
+          width,
+          height,
+          time,
+          characters: project.characters,
+          items: project.items as TimelineItem[],
+          tracks: project.tracks,
+          isPlaying: true,
+          showTerminal: false,
+          showSafeArea: false,
+          backgroundVideo: null,
+          backgroundFit: project.timeline.videoFit,
+          backgroundMotion: 'none',
+          duration,
+        });
+        const raw = canvas.data();
+        if (!ff.stdin.write(raw)) await once(ff.stdin, 'drain');
+        if (frame % Math.max(1, Math.round(overlayFps * 5)) === 0) {
+          log(`Overlay ${frame + 1}/${totalFrames} frames`);
+        }
       }
     }
   }

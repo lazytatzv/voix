@@ -4,7 +4,6 @@ import {
   Download,
   PlaySquare,
   Video,
-  Layers,
   Volume2,
   Settings,
   Settings2,
@@ -22,7 +21,6 @@ import {
   MoreHorizontal,
   MessageSquare,
   RefreshCw,
-  FolderGit2,
   Code2,
   Trash2,
 } from 'lucide-react';
@@ -39,7 +37,6 @@ interface HeaderProps {
   projectName: string;
   onProjectNameChange: (name: string) => void;
   onVideoSelect: (fileOrPath: File | string) => void;
-  onAutoTranscribe: () => void;
   onImportSubtitles: () => void;
   onImportYmmp?: () => void;
   onExportSubtitles?: () => void;
@@ -50,14 +47,11 @@ interface HeaderProps {
   onOpenCharacterSettings: () => void;
   onOpenSettings?: () => void;
   onOpenProjectSettings?: () => void;
-  onOpenGitHistory?: () => void;
   onOpenCodeGen?: () => void;
   isWatchingCode?: boolean;
   onExportVideo: () => void;
-  onOpenAiVideoGenerator: () => void;
   hasVideo: boolean;
   itemCount: number;
-  isTranscribing: boolean;
   /** Preview master volume (0-3), applied to voice/BGM/SE playback. */
   masterVolume?: number;
   onMasterVolumeChange?: (v: number) => void;
@@ -80,7 +74,6 @@ export const Header: React.FC<HeaderProps> = ({
   projectName,
   onProjectNameChange,
   onVideoSelect,
-  onAutoTranscribe,
   onImportSubtitles,
   onImportYmmp,
   onExportSubtitles,
@@ -90,14 +83,11 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenCharacterSettings,
   onOpenSettings,
   onOpenProjectSettings,
-  onOpenGitHistory,
   onOpenCodeGen,
   isWatchingCode,
   onExportVideo,
-  onOpenAiVideoGenerator,
   hasVideo,
   itemCount,
-  isTranscribing,
   masterVolume = 1,
   onMasterVolumeChange,
   onSaveProject,
@@ -353,36 +343,6 @@ export const Header: React.FC<HeaderProps> = ({
               <Settings2 className="w-3.5 h-3.5" />
             </button>
           )}
-          {onOpenGitHistory && (
-            <button
-              type="button"
-              onClick={onOpenGitHistory}
-              className="p-1 rounded hover:bg-[#222427] text-[#8e918f] hover:text-[#8ab4f8] transition"
-              title="Git Version History & GitHub Sync"
-            >
-              <FolderGit2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {onOpenCodeGen && (
-            <button
-              type="button"
-              onClick={onOpenCodeGen}
-              className="p-1 rounded hover:bg-[#222427] text-[#8e918f] hover:text-emerald-400 transition"
-              title="Code Generator & VS Code Sync (JavaScript / TypeScript)"
-            >
-              <Code2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {isWatchingCode && (
-            <span
-              className="flex items-center gap-1 text-[10px] font-mono text-emerald-400 bg-[#14231b] px-1.5 py-0.5 rounded border border-[#21432f] cursor-pointer"
-              onClick={onOpenCodeGen}
-              title="Live hot-reload watcher is active for VS Code"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="hidden lg:inline">VS Code Sync</span>
-            </span>
-          )}
           {onOpenAssets && (
             <button
               type="button"
@@ -392,6 +352,26 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <FileWarning className="w-3.5 h-3.5" />
             </button>
+          )}
+          {onOpenCodeGen && (
+            <button
+              type="button"
+              onClick={onOpenCodeGen}
+              className="p-1 rounded hover:bg-[#222427] text-[#8e918f] hover:text-emerald-400 transition"
+              title="Dialogue Script & VS Code Sync (voice-only hot-reload)"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {isWatchingCode && (
+            <span
+              className="flex items-center gap-1 text-[10px] font-mono text-emerald-400 bg-[#14231b] px-1.5 py-0.5 rounded border border-[#21432f] cursor-pointer"
+              onClick={onOpenCodeGen}
+              title="Live watcher is active — click to manage VS Code sync"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="hidden lg:inline">Sync</span>
+            </span>
           )}
         </div>
       </div>
@@ -418,19 +398,6 @@ export const Header: React.FC<HeaderProps> = ({
           )}
           <span className="hidden xl:inline">{hasVideo ? 'Change Video' : '+ Video'}</span>
         </button>
-
-        {hasVideo && (
-          <button
-            type="button"
-            onClick={onAutoTranscribe}
-            disabled={isTranscribing}
-            className="px-2.5 py-1 bg-[#151619] hover:bg-[#1f2126] text-[#8ab4f8] text-xs font-mono rounded-sm border border-[#282a2e] flex items-center gap-1.5 transition active:scale-95 disabled:opacity-30"
-            title="Auto-generate dialogue clips from detected speech"
-          >
-            <Layers className={`w-3.5 h-3.5 ${isTranscribing ? 'animate-spin' : ''}`} />
-            <span className="hidden xl:inline">{isTranscribing ? 'Transcribing...' : 'Auto Captions'}</span>
-          </button>
-        )}
 
         <button
           type="button"
@@ -466,16 +433,6 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={onOpenAiVideoGenerator}
-          className="px-2.5 py-1 bg-[#151619] hover:bg-[#1f2126] text-[#c4c7c5] hover:text-white text-xs font-mono rounded-sm border border-[#282a2e] flex items-center gap-1.5 transition active:scale-95"
-          title="Draft a Japanese commentary script from the video"
-        >
-          <FileText className="w-3.5 h-3.5 text-[#a8aaa8]" />
-          <span className="hidden xl:inline">Script Draft</span>
-        </button>
-
         {onImportYmmp && (
           <div ref={moreMenuRef} className="relative">
             <button
@@ -497,46 +454,6 @@ export const Header: React.FC<HeaderProps> = ({
                 role="menu"
                 className="absolute right-0 top-full mt-2 z-[70] w-64 bg-[#16181b] border border-[#2c2e32] rounded-sm overflow-hidden"
               >
-                {onOpenGitHistory && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsMoreOpen(false);
-                      onOpenGitHistory();
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-[#202226] transition border-b border-[#242629]"
-                    title="Git snapshots & GitHub synchronization"
-                  >
-                    <span className="flex items-center gap-2 text-[11px] text-[#e3e3e3]">
-                      <FolderGit2 className="w-3 h-3 text-[#8ab4f8] flex-shrink-0" />
-                      Git Version History
-                    </span>
-                    <span className="block mt-0.5 pl-[20px] text-[10px] font-mono text-[#6f7276]">
-                      Snapshots, GitHub push & rollback
-                    </span>
-                  </button>
-                )}
-                {onOpenCodeGen && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsMoreOpen(false);
-                      onOpenCodeGen();
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-[#202226] transition border-b border-[#242629]"
-                    title="Generate code project and sync with VS Code"
-                  >
-                    <span className="flex items-center gap-2 text-[11px] text-[#e3e3e3]">
-                      <Code2 className="w-3 h-3 text-emerald-400 flex-shrink-0" />
-                      Code Generator (VS Code)
-                    </span>
-                    <span className="block mt-0.5 pl-[20px] text-[10px] font-mono text-[#6f7276]">
-                      JavaScript & TypeScript live sync
-                    </span>
-                  </button>
-                )}
                 {onResolveVoiceOverlaps && (
                   <button
                     type="button"

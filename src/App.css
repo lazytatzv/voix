@@ -5,6 +5,7 @@
 @import "@fontsource/zen-kaku-gothic-new/400.css";
 @import "@fontsource/zen-kaku-gothic-new/500.css";
 @import "@fontsource/zen-kaku-gothic-new/700.css";
+@import "@fontsource/zen-kaku-gothic-new/900.css";
 @import "tailwindcss";
 
 @theme {
@@ -125,4 +126,83 @@
 
 .voix-geo input[type="checkbox"] {
   border-radius: 0;
+}
+
+/* Numeric readouts use the mono face: measurements, not prose. */
+.voix-geo input[type="number"] {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ================================================================== */
+/* Geometric language: blueprint grid + HUD corner ticks               */
+/* ================================================================== */
+
+/* Blueprint grid: 24px minor / 120px major cells. Layer over a dark
+   surface to make canvas & preview areas read as engineering paper. */
+.voix-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size:
+    24px 24px,
+    24px 24px,
+    120px 120px,
+    120px 120px;
+}
+
+/* HUD corner brackets: four 1px L-shapes, drawn with gradients so no
+   extra DOM is needed. Pair with .voix-corner-ticks on any panel. */
+.voix-corner-ticks {
+  position: relative;
+}
+.voix-corner-ticks::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 30;
+  --tick: rgba(255, 255, 255, 0.28);
+  background:
+    linear-gradient(var(--tick), var(--tick)) left 0 top 0 / 12px 1px,
+    linear-gradient(var(--tick), var(--tick)) left 0 top 0 / 1px 12px,
+    linear-gradient(var(--tick), var(--tick)) right 0 top 0 / 12px 1px,
+    linear-gradient(var(--tick), var(--tick)) right 0 top 0 / 1px 12px,
+    linear-gradient(var(--tick), var(--tick)) left 0 bottom 0 / 12px 1px,
+    linear-gradient(var(--tick), var(--tick)) left 0 bottom 0 / 1px 12px,
+    linear-gradient(var(--tick), var(--tick)) right 0 bottom 0 / 12px 1px,
+    linear-gradient(var(--tick), var(--tick)) right 0 bottom 0 / 1px 12px;
+  background-repeat: no-repeat;
+}
+
+/* Technical section rule: thin line with a terminal tick on the left. */
+.voix-rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #808388;
+}
+.voix-rule::before {
+  content: '';
+  width: 8px;
+  height: 1px;
+  background: #8ab4f8;
+}
+.voix-rule::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: repeating-linear-gradient(
+    to right,
+    #2c2e32 0,
+    #2c2e32 4px,
+    transparent 4px,
+    transparent 8px
+  );
 }
