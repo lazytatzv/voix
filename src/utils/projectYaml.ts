@@ -667,6 +667,16 @@ function normalizeItem(raw: unknown, index: number): TimelineItem | null {
       src: String(rec.src ?? ''),
       volume: Number(rec.volume ?? 0),
       offsetTime: Number(rec.offsetTime ?? 0),
+      // PiP placement fields (script compiler emits these). fadeIn/fadeOut/
+      // animIn/effects/blendMode/rotation are already normalized in `base`.
+      ...(rec.speed !== undefined ? { speed: Math.max(0.25, Math.min(4, Number(rec.speed))) } : {}),
+      ...(rec.fit !== undefined ? { fit: String(rec.fit) as 'cover' | 'contain' | 'stretch' } : {}),
+      ...(rec.x !== undefined ? { x: Number(rec.x) } : {}),
+      ...(rec.y !== undefined ? { y: Number(rec.y) } : {}),
+      ...(rec.width !== undefined ? { width: Math.max(1, Number(rec.width)) } : {}),
+      ...(rec.height !== undefined ? { height: Math.max(1, Number(rec.height)) } : {}),
+      ...(rec.opacity !== undefined ? { opacity: Math.max(0, Math.min(1, Number(rec.opacity))) } : {}),
+      ...(rec.rotation !== undefined ? { rotation: Number(rec.rotation) } : {}),
     };
   }
 

@@ -377,6 +377,23 @@ export interface VideoItem extends BaseTimelineItem {
   src: string;
   volume: number;
   offsetTime: number;
+  /** Playback rate (0.25 - 4, default 1). */
+  speed?: number;
+  /** Fill mode inside the item rect (default cover). */
+  fit?: 'cover' | 'contain' | 'stretch';
+  /** Item rect in canvas pixels (PiP placement). */
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  opacity?: number;
+  rotation?: number;
+  /** Headless frame expansion (written by render-headless, not persisted):
+   *  directory of PNG frames `f_%06d.png` sampled at framesFps, covering the
+   *  item's [startTime, startTime + duration) window. */
+  framesDir?: string;
+  framesCount?: number;
+  framesFps?: number;
 }
 
 export interface AudioItem extends BaseTimelineItem {

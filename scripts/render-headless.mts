@@ -30,7 +30,7 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { createCanvas, Image as NapiImage } from '@napi-rs/canvas';
-import { setupCanvasGlobals, registerFonts, log, expandHome, REPO_ROOT } from './headless-common.mts';
+import { setupCanvasGlobals, registerFonts, log, expandHome, REPO_ROOT, pipExtractPlan, createVideoFrameLoader } from './headless-common.mts';
 import { FrameReader, FRAME_END_MARKER } from './frameReader.mts';
 import { synthesizeVoice } from './ttsSynth.mts';
 import { projectFromYaml } from '../src/utils/projectYaml';
@@ -38,7 +38,7 @@ import { drawOverlayFrame } from '../src/render/overlayRenderer';
 import { loadImage, collectCharacterImageSources } from '../src/render/imageCache';
 import { buildSrt } from '../src/utils/srt';
 import { buildChapterList } from '../src/utils/chapters';
-import type { Character, VoiceItem, TimelineItem, VoixProject } from '../src/types';
+import type { Character, VoiceItem, TimelineItem, VideoItem, VoixProject } from '../src/types';
 
 /* ------------------------------------------------------------------ *
  * Browser shims for the Node canvas runtime.
@@ -106,6 +106,9 @@ function extractVideoFrame(
   }
   return fs.existsSync(outPath);
 }
+
+/** Shared synchronous loader for frame-expanded PiP video clips. */
+const videoFrameLoader = createVideoFrameLoader();
 
 /** Map an app asset reference to a real file path on disk. */
 function assetToFilePath(src: string, projectDir: string): string {
@@ -222,6 +225,52 @@ async function prepareImages(project: VoixProject, projectDir: string): Promise<
 }
 
 /**
+ * Frame-expand PiP video clips (`type: 'video'` items) into PNG sequences the
+ * overlay renderer can composite per frame. The desktop app composites video
+ * items itself; headless has no video decoder in the overlay pass, so each
+ * clip is pre-sampled at min(overlayFps, 30) fps into a temp dir and the item
+ * is annotated with framesDir/framesCount/framesFps for the workers.
+ * In-memory only — the project YAML on disk keeps the original video item.
+ */
+async function prepareVideos(
+  project: VoixProject,
+  projectDir: string,
+  tmpDir: string,
+  overlayFps: number
+): Promise<void> {
+  const clips = project.items.filter((it) => it.type === 'video') as VideoItem[];
+  if (clips.length === 0) return;
+  const frameLoaderDir = path.join(tmpDir, 'pip-frames');
+  fs.mkdirSync(frameLoaderDir, { recursive: true });
+  let expanded = 0;
+  for (const clip of clips) {
+    const src = path.isAbsolute(clip.src) ? clip.src : path.resolve(projectDir, clip.src);
+    if (!fs.existsSync(src)) {
+      log(`WARNING: PiP video not found, skipping: ${src}`);
+      continue;
+    }
+    clip.src = src;
+    const dir = path.join(frameLoaderDir, clip.id.replace(/[^a-zA-Z0-9_-]/g, '_'));
+    fs.mkdirSync(dir, { recursive: true });
+    const plan = pipExtractPlan(clip, dir, overlayFps);
+    const result = spawnSync('ffmpeg', plan.args, { encoding: 'utf8' });
+    const written = result.status === 0 ? fs.readdirSync(dir).filter((f) => f.endsWith('.png')).length : 0;
+    if (written === 0) {
+      log(`WARNING: PiP video extraction failed for ${clip.id}: ${result.stderr.trim().slice(0, 200)}`);
+      continue;
+    }
+    clip.framesDir = dir;
+    clip.framesCount = Math.min(plan.count, written);
+    clip.framesFps = plan.fps;
+    expanded += 1;
+    log(`PiP video expanded: ${clip.id} → ${clip.framesCount} frames @ ${plan.fps}fps`);
+  }
+  if (expanded === 0) return;
+  // Preload nothing here — workers decode lazily with a small LRU, and the
+  // serial path uses the same loader.
+}
+
+/**
  * Compose a single PNG without running TTS or the video encoder. Used for
  * quick layout iteration and for thumbnail generation.
  */
@@ -247,6 +296,7 @@ async function renderStillFrame(
     showTerminal: false,
     showSafeArea: false,
     backgroundVideo: null,
+    videoFrameLoader,
     backgroundFit: project.timeline.videoFit,
     backgroundMotion: 'none',
     duration,
@@ -579,6 +629,13 @@ async function main(): Promise<void> {
   // Fast path for layout work: draw one PNG and stop before any TTS work.
   if (options.still !== undefined) {
     await prepareImages(project, projectDir);
+    const pipTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'voix-pip-'));
+    try {
+      const overlayFpsStill = options.overlayFps ?? project.timeline.overlayFps ?? 15;
+      await prepareVideos(project, projectDir, pipTmp, overlayFpsStill);
+    } catch (err) {
+      log(`WARNING: PiP video expansion failed (continuing without): ${String(err)}`);
+    }
     const stillDuration = Math.max(
       0.5,
       project.items.reduce((max, it) => Math.max(max, it.startTime + it.duration), 0)
@@ -588,6 +645,7 @@ async function main(): Promise<void> {
       ? outputPath
       : `${outputPath.replace(/\.[^.]+$/, '')}_still_${stillTime.toFixed(2)}.png`;
     await renderStillFrame(project, projectDir, stillTime, stillDuration, stillPath);
+    fs.rmSync(pipTmp, { recursive: true, force: true });
     return;
   }
 
@@ -664,8 +722,15 @@ async function main(): Promise<void> {
   const overlayFps = options.overlayFps ?? project.timeline.overlayFps ?? 15;
   log(`Timeline: ${duration.toFixed(2)}s ${width}x${height} @${fps}fps (overlay ${overlayFps}fps)`);
 
-  // 3. Rewrite every image source to a data URL and preload it.
+  // 3. Rewrite every image source to a data URL and preload it, then
+  //    frame-expand PiP video clips (if any) into a temp dir.
   await prepareImages(project, projectDir);
+  const pipTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'voix-pip-'));
+  try {
+    if (!options.audioOnly) await prepareVideos(project, projectDir, pipTmp, overlayFps);
+  } catch (err) {
+    log(`WARNING: PiP video expansion failed (continuing without): ${String(err)}`);
+  }
 
   // 4. FFmpeg command (mirrors src-tauri prepare_export_command).
   const ffArgs: string[] = ['-y'];
@@ -806,6 +871,7 @@ async function main(): Promise<void> {
           showTerminal: false,
           showSafeArea: false,
           backgroundVideo: null,
+          videoFrameLoader,
           backgroundFit: project.timeline.videoFit,
           backgroundMotion: 'none',
           duration,
@@ -857,6 +923,7 @@ async function main(): Promise<void> {
       showTerminal: false,
       showSafeArea: false,
       backgroundVideo: null,
+      videoFrameLoader,
       duration,
     });
     // drawOverlayFrame intentionally clears its target for transparent video
@@ -891,6 +958,7 @@ async function main(): Promise<void> {
     fs.writeFileSync(thumbPath, canvas.toBuffer('image/png'));
     log(`Thumbnail: ${thumbPath}`);
   }
+  fs.rmSync(pipTmp, { recursive: true, force: true });
 }
 
 main().catch((err) => {

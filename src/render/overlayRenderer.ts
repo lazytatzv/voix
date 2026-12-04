@@ -1,4 +1,4 @@
-import { BackgroundMotion, Character, ImageItem, ShapeItem, SubtitleStyle, TextItem, TimelineItem, TrackState, VoiceItem } from '../types';
+import { BackgroundMotion, Character, ImageItem, ShapeItem, SubtitleStyle, TextItem, TimelineItem, TrackState, VideoItem, VoiceItem } from '../types';
 import { getCachedImage, getImageContentBounds } from './imageCache';
 import { computeItemMotion } from './itemMotion';
 import { subtitleTextAtTime } from '../utils/subtitleCues';
@@ -38,6 +38,14 @@ export interface OverlayRenderOptions {
   backgroundMotionAmount?: number;
   /** Project duration used to pace the background camera move. */
   duration?: number;
+  /**
+   * Synchronous frame loader for PiP video items that were frame-expanded by
+   * the headless renderer (item.framesDir set). The loader decodes frame
+   * `index` (0-based) of the item's extracted sequence and returns it, or
+   * null on failure. Live preview does not set this — video items are
+   * composited by the desktop shell there.
+   */
+  videoFrameLoader?: (item: VideoItem, index: number) => unknown | null;
 }
 
 const FALLBACK_STYLE: SubtitleStyle = {
@@ -1532,6 +1540,61 @@ function drawImageItem(
   ctx.restore();
 }
 
+/**
+ * Draw one frame of a frame-expanded PiP video clip. The headless renderer
+ * pre-extracts the clip to PNG frames (item.framesDir) and supplies the
+ * synchronous loader via options; without it this is a no-op, so live
+ * preview / GUI builds are unaffected.
+ */
+function drawVideoItem(
+  ctx: CanvasRenderingContext2D,
+  item: VideoItem,
+  time: number,
+  options: OverlayRenderOptions
+): void {
+  const loader = options.videoFrameLoader;
+  const count = item.framesCount ?? 0;
+  if (!loader || !item.framesDir || count <= 0) return;
+  const fps = item.framesFps && item.framesFps > 0 ? item.framesFps : 30;
+  const index = Math.max(0, Math.min(count - 1, Math.floor((time - item.startTime) * fps)));
+  const img = loader(item, index);
+  if (!img) return;
+  const motion = computeItemMotion(item, time);
+  const transform = resolveItemTransform(item, time);
+  if (motion.alpha <= 0.001 || transform.opacity <= 0.001) return;
+  const drawW = item.width ?? options.width;
+  const drawH = item.height ?? options.height;
+  ctx.save();
+  const filter = buildCanvasFilter(item.effects);
+  if (filter !== 'none') ctx.filter = filter;
+  ctx.globalCompositeOperation = canvasBlendMode(item.blendMode);
+  ctx.globalAlpha = transform.opacity * motion.alpha;
+  const cx = (item.x ?? 0) + drawW / 2 + motion.offsetX;
+  const cy = (item.y ?? 0) + drawH / 2 + motion.offsetY;
+  ctx.translate(cx, cy);
+  if (transform.rotation || item.rotation) {
+    ctx.rotate(((transform.rotation || 0) + (item.rotation || 0)) * (Math.PI / 180));
+  }
+  ctx.scale(motion.scale * transform.scale, motion.scale * transform.scale);
+  // cover: fill the rect and crop overflow; contain/stretch: letterbox / stretch
+  const imgW = (img as { width?: number; videoWidth?: number }).width
+    ?? (img as { videoWidth?: number }).videoWidth ?? 0;
+  const imgH = (img as { height?: number; videoHeight?: number }).height
+    ?? (img as { videoHeight?: number }).videoHeight ?? 0;
+  let w = drawW;
+  let h = drawH;
+  const fit = item.fit ?? 'cover';
+  if (fit !== 'stretch' && imgW > 0 && imgH > 0) {
+    const scale = fit === 'cover'
+      ? Math.max(drawW / imgW, drawH / imgH)
+      : Math.min(drawW / imgW, drawH / imgH);
+    w = imgW * scale;
+    h = imgH * scale;
+  }
+  ctx.drawImage(img as never, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+
 function drawTextItem(
   ctx: CanvasRenderingContext2D,
   item: TextItem,
@@ -1699,10 +1762,20 @@ export function drawOverlayFrame(ctx: CanvasRenderingContext2D, options: Overlay
           item.type === 'text' && time >= item.startTime && time < item.startTime + item.duration
       )
     : [];
+  // Frame-expanded PiP video clips (headless export only — the loader hook is
+  // what makes them drawable; live preview composites them elsewhere).
+  const videoClips =
+    options.videoFrameLoader && isTrackVisible(tracks, 'image')
+      ? visibleItems.filter(
+          (item): item is VideoItem =>
+            item.type === 'video' && !!item.framesDir &&
+            time >= item.startTime && time < item.startTime + item.duration
+        )
+      : [];
   // Images, shapes and telops share one layer space so explicit layer values
   // compose across item types (YMM4-style). Characters sit between the default
   // image (3) and text (4) layers unless an item overrides them.
-  const visuals: VisualLayerItem[] = [...images, ...shapes, ...texts];
+  const visuals: VisualLayerItem[] = [...images, ...shapes, ...texts, ...videoClips];
   const charactersVisible =
     isTrackVisible(tracks, 'character') && options.showCharacters !== false;
   planVisualLayers(visuals).forEach((step) => {
@@ -1715,6 +1788,8 @@ export function drawOverlayFrame(ctx: CanvasRenderingContext2D, options: Overlay
       drawShapeItem(ctx, item, time);
     } else if (item.type === 'image') {
       drawImageItem(ctx, item, time);
+    } else if (item.type === 'video') {
+      drawVideoItem(ctx, item, time, options);
     } else {
       drawTextItem(ctx, item, time, width, height);
     }
