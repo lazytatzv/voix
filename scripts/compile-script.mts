@@ -925,7 +925,9 @@ function renderFactCard(items: Dict[], section: Section, template: Dict): void {
     tstyle.align = 'left';
     const titem = textItem(`card_title_${key}`, cardStart + 0.15, dur - 0.3, String(spec.title),
       0, 0, 0, tstyle, { layer: 4.2, animIn: 'fade', fadeIn: 0.3, fadeOut: 0.2 });
-    titem.xPercent = round((x + 34) / 19.2, 2);
+    // xPercent is the CENTER of the text box in the renderer: point it at the
+    // middle of the card so the (w - 68) wide box starts at x + 34.
+    titem.xPercent = round((x + w / 2) / 19.2, 2);
     titem.yPercent = round((y + 52) / 10.8, 2);
     titem.widthPercent = round((w - 68) / 19.2, 2);
     items.push(titem);
@@ -935,7 +937,7 @@ function renderFactCard(items: Dict[], section: Section, template: Dict): void {
   bstyle.align = 'left';
   const bitem = textItem(`card_body_${key}`, cardStart + 0.25, dur - 0.4, String(spec.text ?? ''),
     0, 0, 0, bstyle, { layer: 4.2, animIn: 'fade', fadeIn: 0.3, fadeOut: 0.2 });
-  bitem.xPercent = round((x + 34) / 19.2, 2);
+  bitem.xPercent = round((x + w / 2) / 19.2, 2);
   bitem.yPercent = round((ty + (h - (ty - y)) / 2) / 10.8, 2);
   bitem.widthPercent = round((w - 68) / 19.2, 2);
   items.push(bitem);
@@ -1111,8 +1113,14 @@ function renderSectionContent(ctx: CompileCtx, section: Section): void {
     }
     if (section.mainTitle) {
       const anim = (h.animation ?? {}) as Dict;
-      items.push(textItem('main_title', start, Math.min(duration, 12.2), String(section.mainTitle),
-        50, 31.0, 72, markerStyle(template, 104, pal.accent, 1.24),
+      // 長い見出しは 104px のままだと 2 行に折り返され、上下中央揃えの
+      // おかげでバッジ/インセットと重なる。1 行に収まるサイズへ縮小する。
+      const introTitle = String(section.mainTitle);
+      const introCanvasW = (template.canvas as Dict).width as number;
+      const introMaxPx = introCanvasW * 0.72 * 0.94; // 幅 72% × 安全マージン
+      const introTitleSize = Math.min(104, Math.floor(introMaxPx / Math.max(1, introTitle.length)));
+      items.push(textItem('main_title', start, Math.min(duration, 12.2), introTitle,
+        50, 31.0, 72, markerStyle(template, introTitleSize, pal.accent, 1.24),
         {
           animation: (anim.type as string) || null,
           amplitude: Number(anim.amplitude ?? 4.5),

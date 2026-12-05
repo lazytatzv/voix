@@ -16,6 +16,8 @@
  *   --srt             Also write <out>.srt subtitles
  *   --chapters        Also write <out>_chapters.txt from timeline markers
  *   --thumbnail=SEC   Also save a composed PNG of the frame at SEC seconds
+ *   --loudness=N      Override the timeline loudness target in LUFS
+ *                     (enables loudnorm even if the project disables it)
  *   --audio-only      Write only the mixed audio (codec from extension)
  *
  * Environment:
@@ -351,6 +353,8 @@ interface CliOptions {
   thumbnail?: number;
   still?: number;
   preset: string;
+  /** Override timeline loudness target (LUFS). Enables loudnorm when set. */
+  loudness?: number;
   audioOnly: boolean;
   /** Overlay-draw worker processes. 1 = single-threaded (default for short clips). */
   workers?: number;
@@ -373,11 +377,12 @@ function parseArgs(argv: string[]): CliOptions {
     }
     else if (arg.startsWith('--thumbnail=')) options.thumbnail = Number(arg.split('=')[1]);
     else if (arg.startsWith('--still=')) options.still = Number(arg.split('=')[1]);
+    else if (arg.startsWith('--loudness=')) options.loudness = Number(arg.split('=')[1]);
     else if (!arg.startsWith('--')) positional.push(arg);
   }
   if (positional.length < 2) {
     console.error(
-      'Usage: tsx scripts/render-headless.mts <project.voix.yaml> <out.mp4> [--overlay-fps=N] [--crf=N] [--preset=slow] [--workers=N] [--srt] [--srt-name=NAME] [--chapters] [--thumbnail=SEC] [--still=SEC] [--audio-only]'
+      'Usage: tsx scripts/render-headless.mts <project.voix.yaml> <out.mp4> [--overlay-fps=N] [--crf=N] [--preset=slow] [--workers=N] [--srt] [--srt-name=NAME] [--chapters] [--thumbnail=SEC] [--still=SEC] [--loudness=N] [--audio-only]'
     );
     process.exit(1);
   }
@@ -624,6 +629,10 @@ async function main(): Promise<void> {
   const projectDir = path.dirname(projectPath);
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   const project = projectFromYaml(fs.readFileSync(projectPath, 'utf8'));
+  if (options.loudness !== undefined && Number.isFinite(options.loudness)) {
+    project.timeline.loudness = { enabled: true, target: options.loudness };
+    console.log(`[voix-headless] Loudness override: ${options.loudness} LUFS`);
+  }
   registerFonts();
 
   // Fast path for layout work: draw one PNG and stop before any TTS work.
